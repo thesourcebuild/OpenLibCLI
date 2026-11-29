@@ -1,9 +1,10 @@
 """Tests for the MicroPython Telnet transport (examples-micropython/cli_transport_telnet.py),
 over a loopback TCP connection.
 
-Run with a MicroPython that has sockets and the openlibcli module, for example the unix port:
+Run with a MicroPython that has sockets and the openlibcli module, for example the unix port
+built by scripts/build_micropython_unix.sh:
 
-    <micropython>/ports/unix/build-standard/micropython test_telnet_transport.py
+    ../build/linux/micropython-<version>/unix/micropython test_telnet_transport.py
 """
 
 import socket

@@ -2,11 +2,11 @@
 #
 # The engine is the repository's cli/. A natmod links its own C library: picolibc, built
 # without thread-local storage (which the natmod linker, mpy_ld, cannot link) by
-# scripts/build_picolibc_natmod.sh. Build on Linux / WSL with scripts/build_natmod.sh.
+# scripts/build_picolibc_natmod.sh. Build on Linux / WSL with scripts/build_natmod.sh, which
+# sets MPY_DIR: the MicroPython source of the release the board runs.
 
 ENGINE_DIR = ../../../../../cli
 PICOLIBC_DIR = $(abspath picolibc)
-MPY_DIR ?= $(HOME)/micropython
 
 MOD = openlibcli
 
@@ -38,6 +38,9 @@ ifeq ($(ARCH),)
 clean:
 	rm -rf build $(MOD).mpy dist/$(MOD)-*.mpy .mpy_ld_cache-*
 else
+ifeq ($(MPY_DIR),)
+$(error MPY_DIR is not set: the MicroPython source of the release the board runs)
+endif
 ifeq ($(wildcard $(PICOLIBC_DIR)/picolibc.specs),)
 $(error picolibc for the natmod is not built: run scripts/build_picolibc_natmod.sh (Linux / WSL))
 endif

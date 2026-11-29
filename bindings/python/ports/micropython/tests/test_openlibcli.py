@@ -1,9 +1,9 @@
 """Tests for the openlibcli MicroPython module.
 
-Run with a MicroPython that has the module built in, for example the unix port:
+Run with a MicroPython that has the module built in, for example the unix port built by
+scripts/build_micropython_unix.sh (or the Windows port: scripts\\build_micropython_windows.bat):
 
-    make -C <micropython>/ports/unix USER_C_MODULES=<OpenLibCLI>/bindings/python/ports/micropython
-    <micropython>/ports/unix/build-standard/micropython test_openlibcli.py
+    ../build/linux/micropython-<version>/unix/micropython test_openlibcli.py
 """
 
 import time

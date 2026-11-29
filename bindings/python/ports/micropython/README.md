@@ -102,21 +102,56 @@ the CLI instead.
 
 ### Building
 
-Both kinds of port take this folder (`USER_C_MODULES`); a CMake-based port reads its
-`micropython.cmake`:
+The builds need the **MicroPython source**: a release's source package from
+[micropython.org/download](https://micropython.org/download/) (`micropython-<version>.tar.xz`,
+verified with 1.29.0), extracted anywhere, or a git clone with its submodules. The build
+scripts take its folder as their first argument and only read it. The builds go to `build/`
+in this folder (git-ignored), by build host and MicroPython version, for example
+`build/linux/micropython-1.29.0/`. Each also builds its own `mpy-cross` there, which
+MicroPython would otherwise build in its own tree.
+
+MicroPython builds its firmware on Linux, so on Windows the rp2 build runs in WSL:
 
 ```bash
-# Makefile port (STM32, unix, windows)
-cd micropython/ports/stm32
-make BOARD=PYBV11 USER_C_MODULES=/path/to/OpenLibCLI/bindings/python/ports/micropython
-
-# CMake port (RP2040, ESP32)
-cd micropython/ports/rp2
-make BOARD=RPI_PICO USER_C_MODULES=/path/to/OpenLibCLI/bindings/python/ports/micropython/micropython.cmake
+# Linux / WSL: build/linux/micropython-1.29.0/rp2-RPI_PICO_W/firmware.uf2
+scripts/build_micropython_rp2.sh ~/micropython-1.29.0 RPI_PICO_W
 ```
 
-On Windows, `scripts\build_micropython_rp2.bat C:\micropython RPI_PICO` builds the rp2
-firmware with the module.
+```bat
+:: Windows: the same build, run in WSL
+scripts\build_micropython_rp2.bat C:\micropython\micropython-1.29.0 RPI_PICO_W
+```
+
+It needs a C and C++ compiler, make, CMake, Python 3 and the Arm GNU Toolchain with newlib. On
+Ubuntu / WSL:
+
+```bash
+sudo apt install build-essential cmake python3 git gcc-arm-none-eabi libnewlib-arm-none-eabi \
+     libstdc++-arm-none-eabi-newlib
+```
+
+Verified on Ubuntu 24.04 (WSL) with arm-none-eabi-gcc 13.2.1 and CMake 3.28.3. The first build
+of a MicroPython version also fetches (with git, so it needs network access) and builds the
+picotool release its Pico SDK names, in the build folder: the Pico SDK building its own would
+touch `ports/rp2/CMakeLists.txt` in the MicroPython tree.
+
+For another port, keep the build out of the MicroPython tree the same way: the port's build
+folder elsewhere (`BUILD=<folder>`, or CMake's `-B <folder>`), an `mpy-cross` built elsewhere
+(`make -C micropython/mpy-cross BUILD=<folder>`, passed as `MICROPY_MPYCROSS`) and
+`PYTHONDONTWRITEBYTECODE=1`. Make-based ports take this folder as `USER_C_MODULES`,
+CMake-based ones its `micropython.cmake`:
+
+```bash
+# Makefile port (STM32)
+export PYTHONDONTWRITEBYTECODE=1
+make -C micropython/mpy-cross BUILD=/path/to/build/mpy-cross
+make -C micropython/ports/stm32 BOARD=PYBV11 BUILD=/path/to/build/stm32 \
+     MICROPY_MPYCROSS=/path/to/build/mpy-cross/mpy-cross \
+     USER_C_MODULES=/path/to/OpenLibCLI/bindings/python/ports/micropython
+```
+
+(The ESP32 port's build also writes into its own folder: ESP-IDF's component manager keeps
+its downloads and lock file there.)
 
 ### Testing
 
@@ -124,33 +159,19 @@ Build MicroPython's unix (or Windows) port with the module and run the tests. Th
 port has no sockets, so it runs only the module tests:
 
 ```bash
-# unix
-make -C micropython/ports/unix USER_C_MODULES=/path/to/OpenLibCLI/bindings/python/ports/micropython
-cd bindings/python/ports/micropython/tests
-micropython/ports/unix/build-standard/micropython test_openlibcli.py
-micropython/ports/unix/build-standard/micropython test_telnet_transport.py
-
-# Windows, MinGW (Git Bash)
-mingw32-make -C C:/micropython/ports/windows PYTHON=python USER_C_MODULES=I:/path/to/OpenLibCLI/bindings/python/ports/micropython
-cd bindings/python/ports/micropython/tests
-C:/micropython/ports/windows/build-standard/micropython.exe test_openlibcli.py
+# Linux / WSL (gcc, make, python3); in WSL a folder on drive C: is /mnt/c/...
+scripts/build_micropython_unix.sh ~/micropython-1.29.0
+cd ports/micropython/tests
+../build/linux/micropython-1.29.0/unix/micropython test_openlibcli.py
+../build/linux/micropython-1.29.0/unix/micropython test_telnet_transport.py
 ```
 
-### Windows notes (MinGW)
-
-1.  Build `mpy-cross` in Git Bash:
-    ```bash
-    mingw32-make -C /c/micropython/mpy-cross
-    cp /c/micropython/mpy-cross/build/mpy-cross.exe /c/micropython/mpy-cross/mpy-cross.exe
-    ```
-2.  (Optional) Pre-build `picotool` to skip it every clean build:
-    ```bash
-    cmake -G Ninja -DPICOTOOL_NO_LIBUSB=1 \
-      -S C:/micropython/ports/rp2/build/_deps/picotool-src \
-      -B C:/micropython/ports/rp2/build/_deps/picotool-build
-    ninja -C C:/micropython/ports/rp2/build/_deps/picotool-build
-    cp C:/micropython/ports/rp2/build/_deps/picotool-build/picotool.exe C:/micropython/
-    ```
+```bat
+:: Windows (MinGW-w64: gcc and mingw32-make on PATH, and Python 3)
+scripts\build_micropython_windows.bat C:\micropython\micropython-1.29.0
+cd ports\micropython\tests
+..\build\win32\micropython-1.29.0\windows\micropython.exe test_openlibcli.py
+```
 
 ---
 
@@ -187,7 +208,7 @@ MicroPython release your board runs (see [Building](#building-1)).
   print(arch)
   ```
 
-- The **same MicroPython release** as the source tree the `.mpy` was built from (`MPY_DIR`). A
+- The **same MicroPython release** as the source the `.mpy` was built from. A
   native `.mpy` must match the firmware's `.mpy` version and sub-version (6.3 for v1.23 and
   later), or the import fails with `ValueError: incompatible .mpy file`; and it calls the
   firmware through the function table MicroPython exports to native modules, which only a
@@ -205,7 +226,9 @@ MicroPython release your board runs (see [Building](#building-1)).
   ```
 
   Verified with arm-none-eabi-gcc 13.2.1, meson 1.3.2 and ninja 1.11.1.
-- A **MicroPython source tree** (`MPY_DIR`) of the release the board runs. It is only read.
+- The **MicroPython source** of the release the board runs: its source package from
+  [micropython.org/download](https://micropython.org/download/), extracted, or a git clone of
+  it. It is only read.
 - **Network access on the first build**: the picolibc 1.8.6 source (checksum-verified) and the
   `pyelftools` and `ar` Python packages that MicroPython's natmod linker (`tools/mpy_ld.py`)
   needs.
@@ -239,14 +262,14 @@ thread-local storage (one of its supported configurations). See
 [Requirements](#requirements) for what the build needs.
 
 ```bash
-# Linux / WSL (MPY_DIR defaults to ~/micropython)
-MPY_DIR=/path/to/micropython scripts/build_natmod.sh armv6m     # or armv7m, armv7emsp, armv7emdp
-MPY_DIR=/path/to/micropython scripts/build_natmod.sh arm-all    # all four, into natmod/dist/
+# Linux / WSL
+scripts/build_natmod.sh ~/micropython-1.29.0 armv6m     # or armv7m, armv7emsp, armv7emdp
+scripts/build_natmod.sh ~/micropython-1.29.0 arm-all    # all four, into natmod/dist/
 ```
 
 ```powershell
-# Windows: the same build, run in WSL (MPY_DIR defaults to C:/micropython)
-scripts\build_natmod.ps1 arm-all
+# Windows: the same build, run in WSL
+scripts\build_natmod.ps1 C:\micropython\micropython-1.29.0 arm-all
 ```
 
 The first build also runs `scripts/build_picolibc_natmod.sh` (picolibc 1.8.6, checksum

@@ -29,6 +29,9 @@ share/python-wheels/
 .installed.cfg
 *.egg
 
+# MicroPython builds (scripts/build_micropython_*): mpy-cross, ports, firmware
+ports/micropython/build/
+
 # MicroPython natmod build artifacts
 ports/micropython/natmod/*.mpy
 ports/micropython/natmod/.mpy_ld_cache-*
