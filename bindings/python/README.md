@@ -131,7 +131,8 @@ and an authorization or enable callback that raises, or returns anything but an 
 refuses the login.
 
 The example above is a plain TCP transport: it does no Telnet negotiation. The
-[examples/](examples) directory has complete transports:
+[examples/](examples) directory has complete transports (how to run them:
+[examples/README.md](examples/README.md)):
 
 - **Telnet server** (Windows, Linux): [examples/win_linux/telnet](examples/win_linux/telnet).
   - Option negotiation (RFC 854, RFC 1143): server-side echo, suppress go-ahead, window
@@ -152,7 +153,9 @@ ESP32, STM32, ...):
 - as a firmware module (`USER_C_MODULES`);
 - as a native `.mpy` module, copied to the board without a firmware rebuild.
 
-The board examples (serial and Telnet) are in [examples-micropython](examples-micropython).
+The board examples are in [examples-micropython](examples-micropython): `serial/` and
+`telnet/`, each a transport and a demo to copy to the board (how to run them:
+[examples-micropython/README.md](examples-micropython/README.md)).
 Building and testing are in [its README](ports/micropython/README.md).
 
 ## Project Layout
@@ -167,7 +170,9 @@ bindings/python/
 │   ├── linux/unix_socket/     UNIX domain socket (Linux)
 │   ├── shared/                Demo commands shared by the examples
 │   └── win_linux/             Windows and Linux: serial, telnet, pipe
-├── examples-micropython/      MicroPython board examples (serial, Telnet)
+├── examples-micropython/      MicroPython board examples
+│   ├── serial/                Serial console (USB CDC, UART): transport and demo
+│   └── telnet/                Telnet over WiFi: transport and demo
 ├── ports/micropython/         MicroPython firmware and native modules (see its README)
 ├── scripts/                   Build helper scripts
 │   ├── build_shared_lib.*     Build the shared library by hand (.bat Windows, .sh POSIX)

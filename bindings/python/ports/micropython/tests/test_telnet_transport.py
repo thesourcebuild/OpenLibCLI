@@ -1,5 +1,5 @@
-"""Tests for the MicroPython Telnet transport (examples-micropython/cli_transport_telnet.py),
-over a loopback TCP connection.
+"""Tests for the MicroPython Telnet transport
+(examples-micropython/telnet/cli_transport_telnet.py), over a loopback TCP connection.
 
 Run with a MicroPython that has sockets and the openlibcli module, for example the unix port
 built by scripts/build_micropython_unix.sh:
@@ -14,7 +14,7 @@ import time
 import openlibcli as cli
 
 _HERE = __file__.rsplit("/", 1)[0] if "/" in __file__ else "."
-sys.path.append(_HERE + "/../../../examples-micropython")
+sys.path.append(_HERE + "/../../../examples-micropython/telnet")
 import cli_transport_telnet as telnet  # noqa: E402
 
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240

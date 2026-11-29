@@ -56,6 +56,7 @@ search-path = [
     "examples/win_linux/serial",
     "examples/win_linux/telnet",
     "examples/linux/unix_socket",
-    "examples-micropython",
+    "examples-micropython/serial",
+    "examples-micropython/telnet",
     "tests"
 ]

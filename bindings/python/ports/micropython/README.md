@@ -75,17 +75,28 @@ result and stays consistent. A native module cannot catch exceptions (MicroPytho
 runtime has no `nlr_push()`): there the exception unwinds through the engine and leaves that
 engine call unfinished — end the session (`cli_done()`) after one.
 
-### Demo
+### Demos
 
-[`examples-micropython/openlibcli_serial.py`](../../examples-micropython/openlibcli_serial.py)
-is a full example over the USB serial line, with commands such as `hostname`, `show`, `led`,
-`calc` and `reboot`. Connect with a serial terminal at 115200 baud.
+Each folder of [`examples-micropython/`](../../examples-micropython) is a complete example:
+copy its two files to the board and run the `openlibcli_*.py` one. Both have commands such as
+`hostname`, `show`, `led`, `calc` and `reboot`. The steps, with mpremote, are in
+[`examples-micropython/README.md`](../../examples-micropython/README.md).
 
-Like the C embedded demos, it starts the session again when it ends and locks the input
-after failed logins (`AUTH_FAILURE_MODE_LOCKOUT`). Between keys it waits for input
-(`select.poll`) instead of spinning. Ctrl+C stays MicroPython's: it ends the program and
-gives the REPL back (mpremote and Thonny rely on it); `micropython.kbd_intr(-1)` passes it to
-the CLI instead.
+| Folder | Transport | Connect with |
+|--------|-----------|--------------|
+| [`serial/`](../../examples-micropython/serial) | `cli_transport_serial.py`: the serial console (USB CDC or UART), MicroPython's stdin and stdout | A serial terminal at 115200 baud |
+| [`telnet/`](../../examples-micropython/telnet) | `cli_transport_telnet.py`: Telnet over WiFi (Pico W, ESP32, ...) or the unix port's network; set `WIFI_SSID` and `WIFI_PASSWORD` in `openlibcli_telnet.py` | `telnet <board address> 2323` |
+
+Like the C embedded demos, both start the session again on `exit`, `quit` and the idle
+timeout, and lock the input after failed logins (`AUTH_FAILURE_MODE_LOCKOUT`). Between keys
+they wait for input (`select.poll`) instead of spinning.
+
+- **Serial:** a session that ends starts again at the banner. Ctrl+C stays MicroPython's: it
+  ends the program and gives the REPL back (mpremote and Thonny rely on it);
+  `micropython.kbd_intr(-1)` passes it to the CLI instead.
+- **Telnet:** one client at a time; a client that connects while a session runs is turned
+  away. A client that goes silent is probed with Telnet NOPs, so a dead connection ends its
+  session. A Pico W rejoins the WiFi network when it is dropped from it.
 
 ---
 
@@ -186,20 +197,26 @@ mpremote run ports/micropython/natmod/examples/basic.py
 
 | File | Architecture | CPUs (examples) |
 |------|--------------|-----------------|
-| `openlibcli-armv6m.mpy` | `armv6m` | Cortex-M0/M0+ (RP2040) |
-| `openlibcli-armv7m.mpy` | `armv7m` | Cortex-M3 (STM32F1/F2) |
-| `openlibcli-armv7emsp.mpy` | `armv7emsp` | Cortex-M4F, Cortex-M7 with single-precision FPU (STM32F4, STM32F74x/F75x) |
-| `openlibcli-armv7emdp.mpy` | `armv7emdp` | Cortex-M7 with double-precision FPU (STM32F76x/F77x, STM32H7) |
+| `openlibcli-armv6m.mpy` | `armv6m` | Cortex-M0/M0+ (RP2040: Pico, Pico W; STM32F0/G0/L0); also the RP2350's Arm firmware (Pico 2, Pico 2 W) |
+| `openlibcli-armv7m.mpy` | `armv7m` | Cortex-M3 (STM32L1) |
+| `openlibcli-armv7emsp.mpy` | `armv7emsp` | Cortex-M4F, Cortex-M33 and Cortex-M7 with a single-precision FPU (STM32F4, G4, L4, WB, H5, U5, F72x to F75x, H723) |
+| `openlibcli-armv7emdp.mpy` | `armv7emdp` | Cortex-M7 with a double-precision FPU (STM32F765/F767/F769, H743/H747/H750/H753, H7A3/H7B3) |
 
 The `.mpy` files are build output (`natmod/dist/`, git-ignored): build them for the
-MicroPython release your board runs (see [Building](#building-1)).
+MicroPython release your board runs (see [Building](#building-1)). Which file fits which
+board, by board family (Raspberry Pi Pico, ESP32, STM32):
+[examples-micropython/README.md](../../examples-micropython/README.md).
 
 ### Requirements
 
 **On the board**
 
 - MicroPython on an **ARM Cortex-M** board whose firmware can import native `.mpy` code
-  (the `rp2` and `stm32` ports can). Use the file for the architecture the firmware reports:
+  (the `rp2` and `stm32` ports can, except a few small STM32 boards whose firmware leaves
+  native code out). Use the file for the architecture the firmware reports, with two
+  exceptions: the RP2350's firmware reports `armv7emsp` but passes floating-point values the
+  `softfp` way, which the hard-float `armv7emsp` file does not match, so it takes `armv6m`;
+  and `armv7em` (a Cortex-M4 without FPU) takes `armv7m`.
 
   ```python
   import sys
