@@ -130,45 +130,72 @@ engine (`cli_session_engine()`, `cli_exec()`); the engine itself sees an error r
 and an authorization or enable callback that raises, or returns anything but an int,
 refuses the login.
 
-For the complete, robust telnet server implementation featuring full Telnet protocol negotiation (echo control, character suppression, window sizes, etc.), check out the [examples/](examples) directory:
-- **Telnet Server Transport (Full Negotiation):** [examples/win_linux/telnet](examples/win_linux/telnet)
-- **Serial Transport (stdin/stdout with raw mode):** [examples/win_linux/serial](examples/win_linux/serial)
-- **POSIX Pipe/UNIX Socket Transports:** [examples/win_linux/pipe](examples/win_linux/pipe)
+The example above is a plain TCP transport: it does no Telnet negotiation. The
+[examples/](examples) directory has complete transports:
 
+- **Telnet server** (Windows, Linux): [examples/win_linux/telnet](examples/win_linux/telnet).
+  - Option negotiation (RFC 854, RFC 1143): server-side echo, suppress go-ahead, window
+    width (NAWS).
+  - Telnet editing commands (erase character, erase line, are you there).
+  - Dead-client detection (TCP keepalive).
+- **Serial** (stdin/stdout, Windows, Linux): [examples/win_linux/serial](examples/win_linux/serial).
+  Uses a raw-mode POSIX terminal or a Windows console with VT100 output; pipes and files
+  also work.
+- **Named pipes** (Windows named pipes, POSIX FIFOs): [examples/win_linux/pipe](examples/win_linux/pipe)
+- **UNIX domain socket** (Linux): [examples/linux/unix_socket](examples/linux/unix_socket)
 
+## MicroPython
+
+[ports/micropython](ports/micropython) builds the same engine for MicroPython boards (RP2040,
+ESP32, STM32, ...):
+
+- as a firmware module (`USER_C_MODULES`);
+- as a native `.mpy` module, copied to the board without a firmware rebuild.
+
+The board examples (serial and Telnet) are in [examples-micropython](examples-micropython).
+Building and testing are in [its README](ports/micropython/README.md).
 
 ## Project Layout
 
-```
+```text
 bindings/python/
-├── Docs/                      Documentation files
+├── Docs/
+│   └── create_a_issue.md      How to report an issue
 ├── csrc/
 │   └── cli_py_helper.c        Helper C functions for the binding
-├── examples/                  Example scripts demonstrating usage
-│   ├── linux/                 Linux-specific examples
-│   ├── shared/                Shared resources/utilities
-│   └── win_linux/             Cross-platform examples (serial, telnet, pipe)
-├── examples-micropython/      MicroPython example
-├── ports/micropython/         MicroPython module (see its README)
+├── examples/                  Example servers and their transports
+│   ├── linux/unix_socket/     UNIX domain socket (Linux)
+│   ├── shared/                Demo commands shared by the examples
+│   └── win_linux/             Windows and Linux: serial, telnet, pipe
+├── examples-micropython/      MicroPython board examples (serial, Telnet)
+├── ports/micropython/         MicroPython firmware and native modules (see its README)
 ├── scripts/                   Build helper scripts
-│   ├── build_shared_lib.bat   Build shared library by hand (Windows)
-│   └── build_shared_lib.sh    Build shared library by hand (POSIX)
+│   ├── build_shared_lib.*     Build the shared library by hand (.bat Windows, .sh POSIX)
+│   ├── build_micropython_*    MicroPython with the module: unix, Windows, rp2 firmware
+│   ├── build_natmod.*         MicroPython native module (.mpy)
+│   ├── build_picolibc_natmod.sh  The native module's C library (picolibc)
+│   └── micropython_version.sh    Version of a MicroPython source (for the build scripts)
 ├── src/openlibcli/            Python library package
 │   ├── __init__.py            Public API exports
 │   ├── _binding.py            Low-level ctypes glue
 │   ├── session.py             Session wrapper
-│   ├── version.py             Dynamic version wrapper
+│   ├── version.py             The package version (from the version file)
+│   ├── py.typed               Marks the package as typed (PEP 561)
 │   └── transports/            Transport implementations
 │       └── __init__.py        Transport base class and logic
 ├── tests/                     Tests (pytest)
+├── LICENSE                    MIT License
+├── MANIFEST.in                Files of the source distribution
 ├── pyproject.toml             Build system configuration
+├── requirements.txt           Development install (editable)
 ├── setup.py                   Package build & extension setup script (engine from ../../cli)
+├── version                    The package version
 └── README.md                  Project documentation
 ```
 
 ## Contributions
 
-Contributions of all sizes are warmly welcome!. Please feel free to:
+Contributions of all sizes are warmly welcome! Please feel free to:
 
 - Report issues using [the issue guide](Docs/create_a_issue.md)
 - Submit pull requests
