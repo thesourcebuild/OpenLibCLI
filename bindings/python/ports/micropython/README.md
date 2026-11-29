@@ -1,0 +1,263 @@
+# OpenLibCLI — MicroPython port
+
+Host interactive CLI sessions over UART, USB CDC, or TCP on any MicroPython
+board (RP2040, ESP32, STM32, etc.). The engine is this repository's
+[`cli/`](../../../../cli); both forms below compile it.
+
+| Form | How it gets on the board | Notes |
+|------|--------------------------|-------|
+| **Firmware module** (`USER_C_MODULES`) | Built into the MicroPython firmware | Recommended |
+| **Native module** (`natmod/`, `.mpy`) | Copy one `.mpy` file, no firmware rebuild | Python exceptions in callbacks end the session (see below) |
+
+---
+
+## Usage
+
+```python
+import sys
+import openlibcli
+
+class SerialTransport:
+    def available(self):          # bytes waiting (any positive count), 0 for none, < 0 on error
+        ...
+    def read(self):               # one byte, 0..255; called only after available() > 0
+        ...
+    def write(self, data):        # data is bytes; return the count written (or None: all)
+        return sys.stdout.buffer.write(data)
+
+def show_version(session, cmd, argc, argv):    # argv[0] is the command word
+    session.cli_println("OpenLibCLI Library version: " + openlibcli.ENGINE_VERSION)
+
+s = openlibcli.Session("mycli", SerialTransport(), 64)     # hostname, transport, command pool size
+s.cli_add_builtin_commands()
+show = s.cli_add_command(openlibcli.CLI_CMD_ROOT, "show", None,          # None: a submenu
+                         openlibcli.PRIV_USER, openlibcli.MODE_ANY, "Show information")
+s.cli_add_command(show, "version", show_version,
+                  openlibcli.PRIV_USER, openlibcli.MODE_ANY, "Show software version")
+s.cli_start()
+
+while True:
+    if s.cli_session_engine() != openlibcli.CLI_OK:
+        s.cli_start()       # a serial line cannot reconnect: start again at the banner
+```
+
+- `exit` and `quit` start the session again at the banner and login (`RESET_SESSION`): a
+  serial line is never closed. Change it with `cli_set_exit_root_policy()` /
+  `cli_set_quit_policy()`.
+
+- `write()` receives `bytes`: the engine may cut a long line inside a UTF-8 character, which a
+  `str` could not hold.
+- A command handler returns an int (`CLI_OK`, `CLI_ERR`, …) or `None` (`CLI_OK`).
+- Every command keeps its own handler, also commands with the same name under different
+  parents (`show interface` / `debug interface`).
+- Methods: `cli_start`, `cli_session_engine`, `cli_done` / `cli_free`,
+  `cli_get_session_state`, `cli_add_builtin_commands`,
+  `cli_add_command(parent, name, handler, privilege, mode, help)`, `cli_print` / `cli_write`,
+  `cli_println`, `cli_error`, `cli_set_hostname`, `cli_set_banner`, `cli_set_enable_secret`,
+  `cli_set_mode_name`, `cli_set_idle_timeout`, `cli_set_idle_timeout_mode`,
+  `cli_set_exit_root_policy`, `cli_set_quit_policy`, `cli_set_ansi_supported`,
+  `cli_set_terminal_width` / `cli_get_terminal_width`, `cli_set_periodic_cb`,
+  `cli_set_periodic_interval`, `cli_set_userdata` / `cli_get_userdata`, `cli_add_user`,
+  `cli_require_authorization`, `cli_set_auth_failure_mode`, `cli_set_mode`,
+  `cli_set_privilege`, `cli_get_mode`. Setters return the engine's result code.
+- Constants: `CLI_OK`, `CLI_ERR`, `CLI_ERR_QUIT`, `CLI_ERR_AUTH`, `CLI_CMD_ROOT`,
+  `CLI_CMD_INVALID`, `PRIV_USER`, `PRIV_PRIVILEGED`, `MODE_ANY`, `MODE_EXEC`, `MODE_ENABLE`,
+  `MODE_CONFIG`, `MODE_USER_BASE`, `SESSION_INIT` / `SESSION_SHOW_BANNER` / `SESSION_RUN` /
+  `SESSION_STOP`, `EXIT_ROOT_POLICY_*` and `QUIT_POLICY_*` (`CLOSE_SESSION`,
+  `RESET_SESSION`, `IGNORE`), `IDLE_TIMEOUT_MODE_*` (`CLOSE`, `RESET_SESSION`, `IGNORE`),
+  `AUTH_FAILURE_MODE_CLOSE` / `AUTH_FAILURE_MODE_LOCKOUT`; `ENGINE_VERSION` is the engine's
+  version.
+
+**Exceptions.** In the firmware module, an exception raised in a transport method, a command
+handler or the periodic callback is raised from the call that ran the engine
+(`cli_session_engine()`, `cli_start()`, `cli_println()`, …); the engine itself sees an error
+result and stays consistent. A native module cannot catch exceptions (MicroPython's dynamic
+runtime has no `nlr_push()`): there the exception unwinds through the engine and leaves that
+engine call unfinished — end the session (`cli_done()`) after one.
+
+### Demo
+
+[`examples-micropython/openlibcli_serial.py`](../../examples-micropython/openlibcli_serial.py)
+is a full example over the USB serial line, with commands such as `hostname`, `show`, `led`,
+`calc` and `reboot`. Connect with a serial terminal at 115200 baud.
+
+Like the C embedded demos, it starts the session again when it ends and locks the input
+after failed logins (`AUTH_FAILURE_MODE_LOCKOUT`). Between keys it waits for input
+(`select.poll`) instead of spinning. Ctrl+C stays MicroPython's: it ends the program and
+gives the REPL back (mpremote and Thonny rely on it); `micropython.kbd_intr(-1)` passes it to
+the CLI instead.
+
+---
+
+## Firmware module (`USER_C_MODULES`)
+
+| Path | Purpose |
+|------|---------|
+| `micropython.cmake` | Lists the modules in this folder for CMake-based ports |
+| `openlibcli/micropython.mk` | Build rules for Makefile-based ports (`unix`, `windows`, `stm32`) |
+| `openlibcli/micropython.cmake` | Build rules for CMake-based ports (`rp2`, `esp32`) |
+| `openlibcli/modopenlibcli.c` | The module: `Session` type and constants |
+| `tests/test_openlibcli.py` | Module tests, run with a MicroPython that has the module |
+| `tests/test_telnet_transport.py` | Tests of the example Telnet transport (a port with sockets: unix) |
+
+### Building
+
+Both kinds of port take this folder (`USER_C_MODULES`); a CMake-based port reads its
+`micropython.cmake`:
+
+```bash
+# Makefile port (STM32, unix, windows)
+cd micropython/ports/stm32
+make BOARD=PYBV11 USER_C_MODULES=/path/to/OpenLibCLI/bindings/python/ports/micropython
+
+# CMake port (RP2040, ESP32)
+cd micropython/ports/rp2
+make BOARD=RPI_PICO USER_C_MODULES=/path/to/OpenLibCLI/bindings/python/ports/micropython/micropython.cmake
+```
+
+On Windows, `scripts\build_micropython_rp2.bat C:\micropython RPI_PICO` builds the rp2
+firmware with the module.
+
+### Testing
+
+Build MicroPython's unix (or Windows) port with the module and run the tests. The Windows
+port has no sockets, so it runs only the module tests:
+
+```bash
+# unix
+make -C micropython/ports/unix USER_C_MODULES=/path/to/OpenLibCLI/bindings/python/ports/micropython
+cd bindings/python/ports/micropython/tests
+micropython/ports/unix/build-standard/micropython test_openlibcli.py
+micropython/ports/unix/build-standard/micropython test_telnet_transport.py
+
+# Windows, MinGW (Git Bash)
+mingw32-make -C C:/micropython/ports/windows PYTHON=python USER_C_MODULES=I:/path/to/OpenLibCLI/bindings/python/ports/micropython
+cd bindings/python/ports/micropython/tests
+C:/micropython/ports/windows/build-standard/micropython.exe test_openlibcli.py
+```
+
+### Windows notes (MinGW)
+
+1.  Build `mpy-cross` in Git Bash:
+    ```bash
+    mingw32-make -C /c/micropython/mpy-cross
+    cp /c/micropython/mpy-cross/build/mpy-cross.exe /c/micropython/mpy-cross/mpy-cross.exe
+    ```
+2.  (Optional) Pre-build `picotool` to skip it every clean build:
+    ```bash
+    cmake -G Ninja -DPICOTOOL_NO_LIBUSB=1 \
+      -S C:/micropython/ports/rp2/build/_deps/picotool-src \
+      -B C:/micropython/ports/rp2/build/_deps/picotool-build
+    ninja -C C:/micropython/ports/rp2/build/_deps/picotool-build
+    cp C:/micropython/ports/rp2/build/_deps/picotool-build/picotool.exe C:/micropython/
+    ```
+
+---
+
+## Native module (`natmod/`, `.mpy`)
+
+Copy a single `.mpy` file to the board — **no firmware rebuild needed**:
+
+```bash
+mpremote cp ports/micropython/natmod/dist/openlibcli-armv6m.mpy :openlibcli.mpy
+mpremote run ports/micropython/natmod/examples/basic.py
+```
+
+| File | Architecture | CPUs (examples) |
+|------|--------------|-----------------|
+| `openlibcli-armv6m.mpy` | `armv6m` | Cortex-M0/M0+ (RP2040) |
+| `openlibcli-armv7m.mpy` | `armv7m` | Cortex-M3 (STM32F1/F2) |
+| `openlibcli-armv7emsp.mpy` | `armv7emsp` | Cortex-M4F, Cortex-M7 with single-precision FPU (STM32F4, STM32F74x/F75x) |
+| `openlibcli-armv7emdp.mpy` | `armv7emdp` | Cortex-M7 with double-precision FPU (STM32F76x/F77x, STM32H7) |
+
+The `.mpy` files are build output (`natmod/dist/`, git-ignored): build them for the
+MicroPython release your board runs (see [Building](#building-1)).
+
+### Requirements
+
+**On the board**
+
+- MicroPython on an **ARM Cortex-M** board whose firmware can import native `.mpy` code
+  (the `rp2` and `stm32` ports can). Use the file for the architecture the firmware reports:
+
+  ```python
+  import sys
+  arch = [None, 'x86', 'x64', 'armv6', 'armv6m', 'armv7m', 'armv7em', 'armv7emsp', 'armv7emdp',
+          'xtensa', 'xtensawin', 'rv32imc', 'rv64imc'][(sys.implementation._mpy >> 10) & 0x0F]
+  print(arch)
+  ```
+
+- The **same MicroPython release** as the source tree the `.mpy` was built from (`MPY_DIR`). A
+  native `.mpy` must match the firmware's `.mpy` version and sub-version (6.3 for v1.23 and
+  later), or the import fails with `ValueError: incompatible .mpy file`; and it calls the
+  firmware through the function table MicroPython exports to native modules, which only a
+  build from the same release is sure to match.
+
+**On the build machine**
+
+- **Linux, or WSL on Windows** (`scripts\build_natmod.ps1` runs the build there): the natmod's C
+  library, picolibc, is built on Linux.
+- `arm-none-eabi-gcc`, `make`, `meson`, `ninja`, `curl`, `xz` and Python 3 with `venv`. On
+  Ubuntu / WSL:
+
+  ```bash
+  sudo apt install gcc-arm-none-eabi make meson ninja-build curl xz-utils python3-venv
+  ```
+
+  Verified with arm-none-eabi-gcc 13.2.1, meson 1.3.2 and ninja 1.11.1.
+- A **MicroPython source tree** (`MPY_DIR`) of the release the board runs. It is only read.
+- **Network access on the first build**: the picolibc 1.8.6 source (checksum-verified) and the
+  `pyelftools` and `ar` Python packages that MicroPython's natmod linker (`tools/mpy_ld.py`)
+  needs.
+- Not the `picolibc-arm-none-eabi` package: that picolibc keeps `errno` in thread-local
+  storage, which the natmod linker cannot link (MicroPython's natmod documentation notes the
+  same).
+
+### Limitations
+
+- **A Python exception in a callback ends the session.** A native module cannot catch Python
+  exceptions (MicroPython's dynamic runtime has no `nlr_push()`). An exception raised in a
+  transport method, a command handler or the periodic callback — `KeyboardInterrupt` (Ctrl+C)
+  included — unwinds through the engine and leaves that engine call unfinished: call
+  `cli_done()` and start a new `Session` after one. The firmware module catches them, keeps the
+  engine consistent and raises them once the engine call returns.
+- **ARM Cortex-M only.** Not built for ESP32 / ESP32-S3 (`xtensawin`), ESP8266 (`xtensa`) or
+  RISC-V boards such as ESP32-C3 / C6 (`rv32imc`): use the firmware module there.
+- **Tied to one MicroPython release.** Rebuild the `.mpy` files when the board's firmware
+  changes release (see Requirements).
+- **Smaller buffers than the firmware module**, to keep stack use low in native code: a printed
+  line is cut at 127 characters (`CLI_MAX_OUTPUT_BUF=128`), the hostname is at most 31
+  characters (`CLI_MAX_PROMPT_LEN=32`), a mode name at most 15 (`CLI_MAX_MODE_NAME_LEN=16`)
+  and the banner at most 127 (`CLI_MAX_BANNER_LEN=128`).
+
+### Building
+
+A native module links its own C library. The engine's number parsing (`strtod`, `strtoll`,
+`sscanf`, …) needs one that does not allocate, picolibc, and MicroPython's natmod linker
+(`mpy_ld`) cannot link thread-local data, so picolibc is built for the natmod without
+thread-local storage (one of its supported configurations). See
+[Requirements](#requirements) for what the build needs.
+
+```bash
+# Linux / WSL (MPY_DIR defaults to ~/micropython)
+MPY_DIR=/path/to/micropython scripts/build_natmod.sh armv6m     # or armv7m, armv7emsp, armv7emdp
+MPY_DIR=/path/to/micropython scripts/build_natmod.sh arm-all    # all four, into natmod/dist/
+```
+
+```powershell
+# Windows: the same build, run in WSL (MPY_DIR defaults to C:/micropython)
+scripts\build_natmod.ps1 arm-all
+```
+
+The first build also runs `scripts/build_picolibc_natmod.sh` (picolibc 1.8.6, checksum
+verified, into `natmod/picolibc/`) and creates `natmod/.venv` with the tools MicroPython's
+`mpy_ld.py` needs (`pyelftools`, `ar`). Both, and the build output, are git-ignored.
+
+### Files
+
+| File | Role |
+|------|------|
+| `natmod/modopenlibcli.c` | Module entry point, `Session` type |
+| `natmod/Makefile` | Build config: engine sources, picolibc, `py/dynruntime.mk` |
+| `natmod/examples/basic.py` | Minimal example |
+| `natmod/dist/*.mpy` | Built modules for the ARM architectures |

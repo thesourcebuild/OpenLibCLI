@@ -234,6 +234,16 @@ extern "C" {
 #define cli_register_command(cli, parent, name, callback, privilege, mode, help)                   \
   cli_add_command((cli), (parent), CLI_STR(name), (callback), (privilege), (mode), CLI_STR(help))
 
+#if CLI_ENABLE_COMMAND_CONTEXT
+/**
+ * @brief Helper macro for cli_add_command_ctx, with the same PROGMEM string wrapping as
+ *        @c cli_register_command().
+ */
+#define cli_register_command_ctx(cli, parent, name, callback, context, privilege, mode, help)     \
+  cli_add_command_ctx((cli), (parent), CLI_STR(name), (callback), (context), (privilege), (mode), \
+                      CLI_STR(help))
+#endif
+
 #define cli_unregister_command(cli, handle)           cli_remove_command((cli), (handle))
 #define cli_unregister_command_recursive(cli, handle) cli_remove_command_recursive((cli), (handle))
 
@@ -256,9 +266,10 @@ extern "C" {
  */
 typedef enum {
   CLI_IDLE_TIMEOUT_POLICY_CLOSE = 0,         /**< Terminate the session. */
-  CLI_IDLE_TIMEOUT_POLICY_RESET_SESSION = 1, /**< Restart the banner / auth flow (default). Armed
-                                                by user input: an untouched session is never
-                                                reset, so it fires once per idle period. */
+  CLI_IDLE_TIMEOUT_POLICY_RESET_SESSION = 1, /**< Restart the banner / auth flow (default). Only
+                                                a session the user changed is reset: one still
+                                                in its starting state never is, so it fires
+                                                once per idle period. */
   CLI_IDLE_TIMEOUT_POLICY_IGNORE = 2,        /**< Ignore idle timeout events. */
 } cli_idle_timeout_mode_enum_t;
 
@@ -402,6 +413,26 @@ typedef struct {
  */
 typedef int8_t (*cli_cmd_handler_fn)(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
                                      const char *argv[]);
+
+#if CLI_ENABLE_COMMAND_CONTEXT
+/**
+ * @brief Command handler callback that also receives the context its command was
+ *        registered with (@c cli_add_command_ctx()).
+ *
+ * One function can serve many commands, each with its own data: a language binding
+ * passes its handler object, an application a per-command record.
+ *
+ * @param[in] cli      The CLI session that invoked the command.
+ * @param[in] cmd      As for @c cli_cmd_handler_fn.
+ * @param[in] argc     As for @c cli_cmd_handler_fn.
+ * @param[in] argv     As for @c cli_cmd_handler_fn.
+ * @param[in] context  The @p context given to @c cli_add_command_ctx() for this command.
+ *
+ * @return @c CLI_OK on success, @c CLI_ERR on failure.
+ */
+typedef int8_t (*cli_cmd_ctx_handler_fn)(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
+                                         const char *argv[], void *context);
+#endif
 
 /**
  * @brief Authentication callback.
@@ -637,7 +668,12 @@ typedef struct {
  * required.
  */
 struct cli_cmd_s {
-  cli_cmd_handler_fn callback; /**< Command handler; NULL for container (branch) nodes. */
+  cli_cmd_handler_fn callback; /**< Command handler; NULL for container (branch) nodes and
+                                    for a command with a @c ctx_callback. */
+#if CLI_ENABLE_COMMAND_CONTEXT
+  cli_cmd_ctx_handler_fn ctx_callback; /**< Handler with a context (cli_add_command_ctx()). */
+  void *context;                       /**< Passed to @c ctx_callback. */
+#endif
   char name[CLI_MAX_NAME_LEN]; /**< Primary keyword for this command. */
 #if CLI_ENABLE_COMMAND_HELP
   char help[CLI_MAX_HELP_LEN]; /**< One-line help string shown by @c ?. */
@@ -830,9 +866,10 @@ struct cli_s {
   cli_idle_timeout_mode_enum_t idle_timeout_policy; /**< Fallback behaviour when no
                                                 idle callback is set. */
   cli_idle_timeout_fn idle_timeout_cb;              /**< Called when the idle timer expires. */
-  bool idle_armed; /**< The reset-session idle policy applies: set by user input, cleared
+  bool idle_armed; /**< The reset-session idle policy may apply: set by user input, cleared
                         when the session (re)starts — an untouched session has nothing to
-                        reset. The close policy and the idle callback do not depend on it. */
+                        reset (nor has one the input left in its starting state). The close
+                        policy and the idle callback do not depend on it. */
 #endif
 
 #if CLI_ENABLE_PERIODIC_CALLBACK
@@ -1285,10 +1322,11 @@ OPENLIBCLI_API void cli_set_idle_timeout_cb(cli_struct_t *cli, uint32_t seconds,
  * @brief Set idle-timeout behaviour when no expiry callback is registered.
  *
  * The default is @c CLI_IDLE_TIMEOUT_POLICY_RESET_SESSION. It applies only once the
- * user has typed something since the session started (or was last reset): a
- * session waiting untouched at its first prompt is already in the state a reset
- * would produce, so it is not restarted. @c CLI_IDLE_TIMEOUT_POLICY_CLOSE counts
- * from the start of the session, so a connection nobody uses is closed.
+ * user has typed something since the session started (or was last reset) that a reset
+ * would undo: a session still in the state a reset produces (waiting at its first
+ * prompt, also after Enter on an empty line there, e.g. at the login prompt) is not
+ * restarted. @c CLI_IDLE_TIMEOUT_POLICY_CLOSE counts from the start of the session, so
+ * a connection nobody uses is closed.
  *
  * @param[in] cli   Active CLI session.
  * @param[in] mode  One of @c CLI_IDLE_TIMEOUT_POLICY_CLOSE, @c
@@ -1470,6 +1508,54 @@ OPENLIBCLI_API cli_cmd_handle_t cli_add_command(cli_struct_t *cli, cli_cmd_handl
                                                 const char *name, cli_cmd_handler_fn callback,
                                                 cli_priv_t privilege, cli_mode_t mode,
                                                 const char *help);
+
+#if CLI_ENABLE_COMMAND_CONTEXT
+/**
+ * @brief Register a command whose handler receives a context.
+ *
+ * As @c cli_add_command(), with @p context handed back to @p callback each time the
+ * command runs. Each command keeps its own context, so one handler can serve many
+ * commands, also ones with the same name under different parents: a language binding
+ * registers every command with one handler and its handler object as the context.
+ *
+ * @code
+ *   static int8_t cmd_counter(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
+ *                             const char *argv[], void *context) {
+ *     uint32_t *counter = (uint32_t *)context;
+ *     (*counter)++;
+ *     cli_println(cli, "%s: %lu", cmd, (unsigned long)*counter);
+ *     return CLI_OK;
+ *   }
+ *
+ *   static uint32_t s_rx, s_tx;
+ *   cli_register_command_ctx(cli, h_rx, "count", cmd_counter, &s_rx,
+ *                            CLI_PRIV_USER, CLI_MODE_ANY, "Count received");
+ *   cli_register_command_ctx(cli, h_tx, "count", cmd_counter, &s_tx,
+ *                            CLI_PRIV_USER, CLI_MODE_ANY, "Count sent");
+ * @endcode
+ *
+ * The engine never dereferences @p context; it must stay valid while the command is
+ * registered. @c cli_add_command_duplicate() gives the new node the same handler and
+ * context.
+ *
+ * @param[in] cli        Active CLI session.
+ * @param[in] parent     As for @c cli_add_command().
+ * @param[in] name       As for @c cli_add_command().
+ * @param[in] callback   Handler invoked with @p context when the command is executed,
+ *                       or @c NULL for a pure sub-menu node.
+ * @param[in] context    Passed to @p callback; may be @c NULL.
+ * @param[in] privilege  As for @c cli_add_command().
+ * @param[in] mode       As for @c cli_add_command().
+ * @param[in] help       As for @c cli_add_command().
+ *
+ * @return As for @c cli_add_command().
+ */
+OPENLIBCLI_API cli_cmd_handle_t cli_add_command_ctx(cli_struct_t *cli, cli_cmd_handle_t parent,
+                                                    const char *name,
+                                                    cli_cmd_ctx_handler_fn callback,
+                                                    void *context, cli_priv_t privilege,
+                                                    cli_mode_t mode, const char *help);
+#endif
 
 #if CLI_ENABLE_ALIASES
 /**

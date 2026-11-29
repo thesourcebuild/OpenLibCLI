@@ -27,6 +27,7 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mstcpip.h>
 #ifdef _MSC_VER
 #pragma comment(lib, "ws2_32.lib")
 #endif
@@ -170,6 +171,7 @@ static int32_t cli_telnet_winsock_init(void);
 #endif
 static bool cli_telnet_is_interrupted(void);
 static int32_t cli_telnet_wait_readable(cli_sock_t sock, uint32_t timeout_ms);
+static void cli_telnet_keepalive(cli_sock_t sock);
 
 static bool cli_telnet_option_update(cli_telnet_ctx_struct_t *ctx, bool *enabled, uint8_t bit,
                                      bool enable);
@@ -278,7 +280,9 @@ int32_t cli_telnet_accept(int32_t listen_fd) {
   if (client != CLI_TELNET_INVALID_NATIVE_SOCKET) {
 
     /* Reads wait in the session loop (cli_telnet_wait()); the send timeout stops a client
-     * that never reads its output from blocking the single-threaded server forever. */
+     * that never reads its output from blocking the single-threaded server forever, and
+     * keepalive frees it from a client that is gone. */
+    cli_telnet_keepalive(client);
 #if ENV_IS_WINDOWS
     {
       BOOL nd = TRUE;
@@ -447,6 +451,61 @@ static int32_t cli_telnet_wait_readable(cli_sock_t sock, uint32_t timeout_ms) {
   }
 
   return (ready > 0) ? 1 : ((ready == 0) ? 0 : -1);
+}
+
+/**
+ * @brief Turn on dead-client detection (TCP keepalive) for a connected socket.
+ *
+ * A client that is gone sends no FIN: without probes its connection, and with it this
+ * single-client server, would stay taken (see @c CLI_TELNET_KEEPALIVE_IDLE_MS).
+ *
+ * @param[in] sock  Connected socket.
+ */
+static void cli_telnet_keepalive(cli_sock_t sock) {
+#if ENV_IS_WINDOWS
+  struct tcp_keepalive keepalive;
+  DWORD returned = 0U;
+
+  /* Switches keepalive on with its idle time and interval, on every Windows version. */
+  keepalive.onoff = 1U;
+  keepalive.keepalivetime = CLI_TELNET_KEEPALIVE_IDLE_MS;
+  keepalive.keepaliveinterval = CLI_TELNET_KEEPALIVE_INTERVAL_MS;
+  (void)WSAIoctl(sock, SIO_KEEPALIVE_VALS, &keepalive, sizeof(keepalive), NULL, 0U, &returned,
+                 NULL, NULL);
+#ifdef TCP_KEEPCNT
+  {
+    DWORD count = CLI_TELNET_KEEPALIVE_COUNT;
+    (void)setsockopt(sock, IPPROTO_TCP, TCP_KEEPCNT, (const char *)&count, sizeof(count));
+  }
+#endif
+#else
+  int32_t on = 1;
+
+  (void)setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+#if defined(TCP_KEEPIDLE) || defined(TCP_KEEPALIVE)
+  {
+    int32_t idle_s = (int32_t)(CLI_TELNET_KEEPALIVE_IDLE_MS / 1000U);
+#if defined(TCP_KEEPIDLE)
+    (void)setsockopt(sock, IPPROTO_TCP, TCP_KEEPIDLE, &idle_s, sizeof(idle_s));
+#else
+    /* macOS: the idle time's name there. */
+    (void)setsockopt(sock, IPPROTO_TCP, TCP_KEEPALIVE, &idle_s, sizeof(idle_s));
+#endif
+  }
+#endif
+#ifdef TCP_KEEPINTVL
+  {
+    int32_t interval_s = (int32_t)(CLI_TELNET_KEEPALIVE_INTERVAL_MS / 1000U);
+    (void)setsockopt(sock, IPPROTO_TCP, TCP_KEEPINTVL, &interval_s, sizeof(interval_s));
+  }
+#endif
+#ifdef TCP_KEEPCNT
+  {
+    int32_t count = (int32_t)CLI_TELNET_KEEPALIVE_COUNT;
+    (void)setsockopt(sock, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
+  }
+#endif
+#endif
 }
 
 /**

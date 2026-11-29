@@ -1651,7 +1651,13 @@ static void test_idle_reset_fires_once(void) {
   (void)run();
   ASSERT_EQ(out_count("Idle timeout"), 1);
 
-  type("\r"); /* activity re-arms */
+  /* Enter on the empty line leaves the session as a reset would: nothing to reset. */
+  type("\r\r");
+  s_now += 6U;
+  (void)run();
+  ASSERT_EQ(out_count("Idle timeout"), 1);
+
+  type("enable\r"); /* a change a reset undoes */
   s_now += 6U;
   (void)run();
   ASSERT_EQ(out_count("Idle timeout"), 2);
@@ -2154,11 +2160,52 @@ static void test_idle_untouched_session_not_reset(void) {
   (void)run();
   ASSERT_NOT_OUT("Idle timeout");
 
+  /* Enter on an empty username leaves the login prompt as it was: still nothing to reset. */
+  type("\r\r\r\r");
+  s_now += 100U;
+  (void)run();
+  ASSERT_NOT_OUT("Idle timeout");
+  ASSERT_EQ(s_cli.auth_state, CLI_AUTH_USERNAME);
+
   /* Once something was typed, the reset applies (half-typed credentials are dropped). */
   type("adm");
   s_now += 6U;
   (void)run();
   ASSERT_EQ(out_count("Idle timeout. Session restarted."), 1);
+
+  /* A username entered (waiting for the password) is dropped too. */
+  session_new();
+  cli_require_authorization(&s_cli, true);
+  cli_set_idle_timeout(&s_cli, 5U);
+  session_start();
+  type("admin\r");
+  ASSERT_EQ(s_cli.auth_state, CLI_AUTH_PASSWORD);
+  s_now += 6U;
+  (void)run();
+  ASSERT_EQ(out_count("Idle timeout. Session restarted."), 1);
+  ASSERT_EQ(s_cli.auth_state, CLI_AUTH_USERNAME);
+
+  /* A logged-in user is logged out, even at an untouched prompt. */
+  session_new();
+  (void)cli_add_user(&s_cli, "guest", "pw", CLI_PRIV_USER);
+  cli_require_authorization(&s_cli, true);
+  cli_set_idle_timeout(&s_cli, 5U);
+  session_start();
+  type("guest\rpw\r");
+  ASSERT_EQ(s_cli.auth_state, CLI_AUTH_AUTHENTICATED);
+  s_now += 6U;
+  (void)run();
+  ASSERT_EQ(out_count("Idle timeout. Session restarted."), 1);
+  ASSERT_EQ(s_cli.auth_state, CLI_AUTH_USERNAME);
+
+  /* Without a login: Enter at the first prompt changes nothing either. */
+  session_new();
+  cli_set_idle_timeout(&s_cli, 5U);
+  session_start();
+  type("\r\r");
+  s_now += 100U;
+  (void)run();
+  ASSERT_NOT_OUT("Idle timeout");
 
   /* The LF of a CR LF that restarted the session is not new activity. */
   session_new();
@@ -3931,6 +3978,125 @@ static void test_duplicate_sees_all_children(void) {
 }
 #endif
 
+#if CLI_ENABLE_COMMAND_CONTEXT
+/* Commands with a context (cli_add_command_ctx()): the context counts the runs. */
+static int8_t cmd_ctx_count(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
+                            const char *argv[], void *context) {
+  int *runs = (int *)context;
+
+  (void)argv;
+  (*runs)++;
+  cli_println(cli, "CTX:%s:%d:%d", cmd, (int)argc, *runs);
+  return CLI_OK;
+}
+
+/* The context is the command's own handle: the command removes itself. */
+static int8_t cmd_ctx_remove_self(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
+                                  const char *argv[], void *context) {
+  (void)cmd;
+  (void)argc;
+  (void)argv;
+  return cli_remove_command(cli, *(const cli_cmd_handle_t *)context);
+}
+
+/* Commands with the same name under different parents each run with their own context. */
+static void test_ctx_command_gets_its_context(void) {
+  int rx_runs = 0;
+  int tx_runs = 0;
+  cli_cmd_handle_t rx;
+  cli_cmd_handle_t tx;
+
+  TEST_START("ctx_command_gets_its_context");
+  session_new();
+  rx = cli_add_command(&s_cli, CLI_CMD_ROOT, "ctxrx", NULL, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  tx = cli_add_command(&s_cli, CLI_CMD_ROOT, "ctxtx", NULL, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  ASSERT_TRUE(cli_add_command_ctx(&s_cli, rx, "count", cmd_ctx_count, &rx_runs, CLI_PRIV_USER,
+                                  CLI_MODE_ANY, "Count rx") >= 0);
+  ASSERT_TRUE(cli_add_command_ctx(&s_cli, tx, "count", cmd_ctx_count, &tx_runs, CLI_PRIV_USER,
+                                  CLI_MODE_ANY, "Count tx") >= 0);
+  session_start();
+
+  type("ctxrx count\r");
+  ASSERT_OUT("CTX:count:1:1");
+  ASSERT_EQ(rx_runs, 1);
+  ASSERT_EQ(tx_runs, 0);
+  out_clear();
+  type("ctxtx count\r");
+  ASSERT_OUT("CTX:count:1:1");
+  ASSERT_EQ(rx_runs, 1);
+  ASSERT_EQ(tx_runs, 1);
+  out_clear();
+  ASSERT_EQ(cli_exec(&s_cli, "ctxrx count a b"), CLI_OK);
+  ASSERT_OUT("CTX:count:3:2");
+  ASSERT_EQ(rx_runs, 2);
+  ASSERT_EQ(tx_runs, 1);
+  TEST_END();
+}
+
+/* A command with a context handler runs and is offered like any other; without a handler
+ * (and without subcommands) it is a container with nothing to run. */
+static void test_ctx_command_is_runnable(void) {
+  int runs = 0;
+
+  TEST_START("ctx_command_is_runnable");
+  session_new();
+  (void)cli_add_command_ctx(&s_cli, CLI_CMD_ROOT, "ctxping", cmd_ctx_count, &runs,
+                            CLI_PRIV_USER, CLI_MODE_ANY, "Ping");
+  (void)cli_add_command_ctx(&s_cli, CLI_CMD_ROOT, "ctxnone", NULL, &runs, CLI_PRIV_USER,
+                            CLI_MODE_ANY, "");
+  session_start();
+
+  type("ctxping ?");
+  ASSERT_OUT("<cr>");
+  type("\x15");
+  out_clear();
+  type("ctxping\r");
+  ASSERT_OUT("CTX:ctxping:1:1");
+  out_clear();
+  type("ctxnone\r");
+  ASSERT_NOT_OUT("CTX:");
+  ASSERT_EQ(runs, 1);
+  TEST_END();
+}
+
+/* The handler may remove its own command while it runs. */
+static void test_ctx_command_removes_itself(void) {
+  cli_cmd_handle_t self;
+
+  TEST_START("ctx_command_removes_itself");
+  session_new();
+  self = cli_add_command_ctx(&s_cli, CLI_CMD_ROOT, "ctxself", cmd_ctx_remove_self, &self,
+                             CLI_PRIV_USER, CLI_MODE_ANY, "");
+  ASSERT_TRUE(self >= 0);
+  session_start();
+
+  ASSERT_EQ(cli_exec(&s_cli, "ctxself"), CLI_OK);
+  ASSERT_TRUE(cli_exec(&s_cli, "ctxself") != CLI_OK); /* gone */
+  TEST_END();
+}
+
+#if CLI_ENABLE_ALIASES
+/* A duplicate runs the same handler with the same context. */
+static void test_ctx_duplicate_keeps_context(void) {
+  int runs = 0;
+  cli_cmd_handle_t h;
+
+  TEST_START("ctx_duplicate_keeps_context");
+  session_new();
+  h = cli_add_command_ctx(&s_cli, CLI_CMD_ROOT, "ctxping", cmd_ctx_count, &runs, CLI_PRIV_USER,
+                          CLI_MODE_ANY, "Ping");
+  ASSERT_TRUE(cli_add_command_duplicate(&s_cli, h, "ctxp2") >= 0);
+  session_start();
+
+  ASSERT_EQ(cli_exec(&s_cli, "ctxp2"), CLI_OK);
+  ASSERT_OUT("CTX:ctxp2:1:1");
+  ASSERT_EQ(cli_exec(&s_cli, "ctxping"), CLI_OK);
+  ASSERT_EQ(runs, 2);
+  TEST_END();
+}
+#endif
+#endif /* CLI_ENABLE_COMMAND_CONTEXT */
+
 static void test_error_after_callback_output(void) {
   TEST_START("error_after_callback_output");
   session_new();
@@ -5523,6 +5689,14 @@ int main(void) {
 #endif
 #if CLI_ENABLE_ALIASES
   RUN_SUITE(test_duplicate_sees_all_children);
+#endif
+#if CLI_ENABLE_COMMAND_CONTEXT
+  RUN_SUITE(test_ctx_command_gets_its_context);
+  RUN_SUITE(test_ctx_command_is_runnable);
+  RUN_SUITE(test_ctx_command_removes_itself);
+#if CLI_ENABLE_ALIASES
+  RUN_SUITE(test_ctx_duplicate_keeps_context);
+#endif
 #endif
   RUN_SUITE(test_error_after_callback_output);
   RUN_SUITE(test_error_line_endings);

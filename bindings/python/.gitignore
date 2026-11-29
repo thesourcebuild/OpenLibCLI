@@ -1,0 +1,51 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# C extension build files and shared libraries in src/openlibcli/
+src/openlibcli/*.dll
+src/openlibcli/*.dll.a
+src/openlibcli/*.pyd
+src/openlibcli/*.so
+src/openlibcli/*.dylib
+
+# Distribution / packaging / build files
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# MicroPython natmod build artifacts
+ports/micropython/natmod/*.mpy
+ports/micropython/natmod/.mpy_ld_cache-*
+ports/micropython/natmod/dist/
+# picolibc built for the natmod (scripts/build_picolibc_natmod.sh)
+ports/micropython/natmod/picolibc/
+
+# Virtual environments
+.venv/
+venv/
+venv-wsl/
+ENV/
+env/
+
+# IDEs/Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store

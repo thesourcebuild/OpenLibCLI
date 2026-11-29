@@ -87,6 +87,25 @@ extern "C" {
 #define CLI_TELNET_MAX_SB_LEN 64U
 #endif
 
+/* Dead-client detection (TCP keepalive): a client that sends nothing for
+ * CLI_TELNET_KEEPALIVE_IDLE_MS is probed; when CLI_TELNET_KEEPALIVE_COUNT probes, sent
+ * CLI_TELNET_KEEPALIVE_INTERVAL_MS apart, go unanswered (powered off, out of range, its
+ * network gone), the connection is dropped and the session ends, so the server is free for
+ * the next client. A connected client answers the probes whether or not anyone types. */
+#ifndef CLI_TELNET_KEEPALIVE_IDLE_MS
+/** @brief Silence before the first keepalive probe. */
+#define CLI_TELNET_KEEPALIVE_IDLE_MS 60000U
+#endif
+#ifndef CLI_TELNET_KEEPALIVE_INTERVAL_MS
+/** @brief Time between unanswered keepalive probes. */
+#define CLI_TELNET_KEEPALIVE_INTERVAL_MS 10000U
+#endif
+#ifndef CLI_TELNET_KEEPALIVE_COUNT
+/** @brief Unanswered probes before the connection is dropped (Windows before 10 version 1703
+ *         always sends 10). */
+#define CLI_TELNET_KEEPALIVE_COUNT 3U
+#endif
+
 /*=======================================================================================
  * Public Macros
  *=======================================================================================*/

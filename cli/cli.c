@@ -300,6 +300,9 @@ static void cli_flush(cli_struct_t *cli);
 
 static void cli_touch_activity_internal(cli_struct_t *cli);
 static void cli_idle_period_restart(cli_struct_t *cli);
+#if CLI_ENABLE_IDLE_TIMEOUT
+static bool cli_session_at_start(const cli_struct_t *cli);
+#endif
 #if CLI_ENABLE_TIME_SOURCE && (CLI_ENABLE_IDLE_TIMEOUT || CLI_ENABLE_PERIODIC_CALLBACK ||          \
                                CLI_ENABLE_AUTH || CLI_ENABLE_LINE_WRAP)
 static uint32_t cli_rebase_ts(uint32_t ts, bool had_clock, uint32_t old_now, uint32_t new_now);
@@ -446,6 +449,9 @@ static cli_cmd_handle_t cli_add_command_impl(cli_struct_t *cli, cli_cmd_handle_t
                                              const char *name, bool name_progmem,
                                              cli_cmd_handler_fn callback, cli_priv_t privilege,
                                              cli_mode_t mode, const char *help, bool help_progmem);
+static bool cli_cmd_runnable(const cli_cmd_struct_t *cmd);
+static int8_t cli_cmd_run(cli_struct_t *cli, const cli_cmd_struct_t *cmd, const char *name,
+                          cli_argc_t argc, const char *argv[]);
 static void cli_foreach_match(cli_struct_t *cli, const char *prefix, cli_cmd_handle_t parent,
                               bool with_root, cli_match_cb_t cb, cli_match_ctx_struct_t *ctx);
 static int8_t cli_resolve_one(cli_struct_t *cli, const char *word, cli_cmd_handle_t parent,
@@ -1757,15 +1763,17 @@ OPENLIBCLI_API int8_t cli_check_idle_timeout(cli_struct_t *cli) {
 #if CLI_ENABLE_IDLE_TIMEOUT
   /* A registered callback always owns the expiry; the policy applies only without one.
    * Closing runs from the start of the session (a connection nobody uses is closed), but a
-   * reset only makes sense once the user has typed something: a freshly started or just
-   * reset session is already in the state a reset would produce. Only a running session
-   * times out: one that is stopped, or not started yet, has no user to wait for. */
+   * reset only makes sense once the user has typed something that a reset would undo: a
+   * session still in the state a reset produces (freshly started or reset, or only Enter
+   * pressed at the login prompt) is left as it is. Only a running session times out: one
+   * that is stopped, or not started yet, has no user to wait for. */
   if (cli != NULL && cli->idle_timeout != 0UL && cli->time_source != NULL &&
       cli->session_state == CLI_SESSION_RUN) {
     bool check_timeout =
         (cli->idle_timeout_cb != NULL ||
          cli->idle_timeout_policy == CLI_IDLE_TIMEOUT_POLICY_CLOSE ||
-         (cli->idle_timeout_policy == CLI_IDLE_TIMEOUT_POLICY_RESET_SESSION && cli->idle_armed));
+         (cli->idle_timeout_policy == CLI_IDLE_TIMEOUT_POLICY_RESET_SESSION && cli->idle_armed &&
+          !cli_session_at_start(cli)));
 #if CLI_ENABLE_AUTH
     /* A lockout accepts no input and ends by itself; restarting the session would end it
      * early. The idle period starts again when the lockout is over. */
@@ -1881,6 +1889,25 @@ OPENLIBCLI_API cli_cmd_handle_t cli_add_command(cli_struct_t *cli, cli_cmd_handl
                               CLI_TEXT_PROGMEM);
 }
 
+#if CLI_ENABLE_COMMAND_CONTEXT
+OPENLIBCLI_API cli_cmd_handle_t cli_add_command_ctx(cli_struct_t *cli, cli_cmd_handle_t parent,
+                                                    const char *name,
+                                                    cli_cmd_ctx_handler_fn callback,
+                                                    void *context, cli_priv_t privilege,
+                                                    cli_mode_t mode, const char *help) {
+  /* Registered like any command; the handler and its context go into the new node. */
+  cli_cmd_handle_t handle = cli_add_command_impl(cli, parent, name, CLI_TEXT_PROGMEM, NULL,
+                                                 privilege, mode, help, CLI_TEXT_PROGMEM);
+
+  if (handle != CLI_CMD_INVALID) {
+    cli->cmd_pool[handle].ctx_callback = callback;
+    cli->cmd_pool[handle].context = context;
+  }
+
+  return handle;
+}
+#endif
+
 #if CLI_ENABLE_ALIASES
 OPENLIBCLI_API cli_cmd_handle_t cli_add_command_duplicate(cli_struct_t *cli,
                                                           cli_cmd_handle_t original,
@@ -1902,6 +1929,13 @@ OPENLIBCLI_API cli_cmd_handle_t cli_add_command_duplicate(cli_struct_t *cli,
                               NULL,
 #endif
                               False);
+#if CLI_ENABLE_COMMAND_CONTEXT
+    if (rc != CLI_CMD_INVALID) {
+      /* The duplicate runs the same handler, with the same context. */
+      cli->cmd_pool[rc].ctx_callback = orig->ctx_callback;
+      cli->cmd_pool[rc].context = orig->context;
+    }
+#endif
   }
 
   return rc;
@@ -2877,6 +2911,38 @@ static void cli_touch_activity_internal(cli_struct_t *cli) {
 #endif
   cli_idle_period_restart(cli);
 }
+
+#if CLI_ENABLE_IDLE_TIMEOUT
+/**
+ * @brief Test whether the session is in the state a restart would produce.
+ *
+ * Nothing typed, nobody logged in (waiting for a username, or no login at all), user exec
+ * at the root of the command tree, no history: restarting such a session would change
+ * nothing and only print the banner again. Keys that leave it there (Enter on an empty
+ * line, a redraw) do not make a reset due.
+ *
+ * @param[in] cli  Active CLI session.
+ *
+ * @return @c true when a restart would leave the session as it is.
+ */
+static bool cli_session_at_start(const cli_struct_t *cli) {
+  bool at_start = (cli->input_len == 0 && cli->nav_depth == 0U &&
+                   cli->context == CLI_CMD_ROOT && cli->mode == CLI_MODE_EXEC &&
+                   cli->privilege == CLI_PRIV_USER);
+
+#if CLI_ENABLE_HISTORY
+  at_start = at_start && (cli->history_count == (cli_history_idx_t)0);
+#endif
+#if CLI_ENABLE_AUTH
+  /* A session that requires a login starts at the username prompt; one that does not has
+   * no login at all (one that has just been required would start at the login prompt). */
+  at_start = at_start && (cli->auth_state == CLI_AUTH_USERNAME ||
+                          (cli->auth_state == CLI_AUTH_NONE && !cli->require_auth));
+#endif
+
+  return at_start;
+}
+#endif
 
 #if CLI_ENABLE_TIME_SOURCE && (CLI_ENABLE_IDLE_TIMEOUT || CLI_ENABLE_PERIODIC_CALLBACK ||          \
                                CLI_ENABLE_AUTH || CLI_ENABLE_LINE_WRAP)
@@ -4394,8 +4460,56 @@ static bool cli_cmd_selectable(const cli_struct_t *cli, const cli_cmd_struct_t *
        (cmd->mode == CLI_MODE_ANY || cmd->mode == cli->mode));
 
   /* Recursion follows the parent links downwards, so it ends at the tree's leaves. */
-  return allowed && (cmd->callback != NULL ||
+  return allowed && (cli_cmd_runnable(cmd) ||
                      cli_cmd_has_children(cli, (cli_cmd_handle_t)(cmd - cli->cmd_pool)));
+}
+
+/**
+ * @brief Test whether @p cmd has a handler to run (registered with or without a context).
+ *
+ * @param[in] cmd  Command node.
+ *
+ * @return @c true if the command can be executed; @c false for a container node.
+ */
+static bool cli_cmd_runnable(const cli_cmd_struct_t *cmd) {
+  bool runnable = (cmd->callback != NULL);
+
+#if CLI_ENABLE_COMMAND_CONTEXT
+  runnable = runnable || (cmd->ctx_callback != NULL);
+#endif
+
+  return runnable;
+}
+
+/**
+ * @brief Run @p cmd's handler: with its context when it was registered with one.
+ *
+ * @p cmd must be runnable (@c cli_cmd_runnable()). The handler may remove its own command,
+ * which clears @p cmd: nothing of it is read once the handler runs.
+ *
+ * @param[in] cli   Active CLI session.
+ * @param[in] cmd   Command node to run.
+ * @param[in] name  The command's name, held apart from the node.
+ * @param[in] argc  Number of tokens in @p argv (@p argv[0] is the command word).
+ * @param[in] argv  Tokens.
+ *
+ * @return The handler's result.
+ */
+static int8_t cli_cmd_run(cli_struct_t *cli, const cli_cmd_struct_t *cmd, const char *name,
+                          cli_argc_t argc, const char *argv[]) {
+  int8_t rc;
+
+#if CLI_ENABLE_COMMAND_CONTEXT
+  if (cmd->ctx_callback != NULL) {
+    rc = cmd->ctx_callback(cli, name, argc, argv, cmd->context);
+  } else {
+    rc = cmd->callback(cli, name, argc, argv);
+  }
+#else
+  rc = cmd->callback(cli, name, argc, argv);
+#endif
+
+  return rc;
 }
 
 /**
@@ -5099,7 +5213,7 @@ static void cli_show_help(cli_struct_t *cli) {
  */
 static void cli_help_complete_line(cli_struct_t *cli, cli_cmd_handle_t node, bool listed,
                                    bool as_output) {
-  if (cli->cmd_pool[node].callback != NULL) {
+  if (cli_cmd_runnable(&cli->cmd_pool[node])) {
     if (as_output) {
       CLI_PRINTLN_STR(cli, "  <cr>");
     } else {
@@ -5855,7 +5969,7 @@ static int8_t cli_execute_command(cli_struct_t *cli, const char *argv[], cli_arg
         /* continue implied by loop increment */
       } else {
         /* Execute this node's callback with remaining tokens as args */
-        if (cmd->callback != NULL) {
+        if (cli_cmd_runnable(cmd)) {
           cli_argc_t rem_argc = argc - depth;
           cli_session_mark_struct_t mark = cli_session_mark(cli);
           /* This command's entry: commands run from it (cli_exec()) use the ones above. */
@@ -5869,7 +5983,7 @@ static int8_t cli_execute_command(cli_struct_t *cli, const char *argv[], cli_arg
           cli->nav_floor[slot] = cli->nav_depth;
           cli->nav_floor_priv[slot] = cli->privilege;
           cli->exec_cmd[slot] = h;
-          rc = cmd->callback(cli, name, rem_argc, &argv[depth]);
+          rc = cli_cmd_run(cli, cmd, name, rem_argc, &argv[depth]);
 
           /* A bare submenu command (no arguments) enters that submenu. Its subcommands are
            * looked up again now: the callback may have switched to the mode (or raised the

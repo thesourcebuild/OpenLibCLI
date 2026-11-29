@@ -1,0 +1,13 @@
+include LICENSE
+include README.md
+# The package version (pyproject.toml: [tool.setuptools.dynamic])
+include version
+
+include requirements.txt
+
+# The engine is added by setup.py's sdist command (it lives in the repository's cli/)
+include csrc/*.c
+
+# The examples (tests/test_example_transports.py tests their transports)
+graft examples
+global-exclude __pycache__ *.py[cod]

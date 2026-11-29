@@ -175,6 +175,10 @@ extern "C" {
 #define CLI_ENABLE_ALIASES 0 /**< AVR: alias support disabled to save RAM. */
 #endif
 
+#ifndef CLI_ENABLE_COMMAND_CONTEXT
+#define CLI_ENABLE_COMMAND_CONTEXT 0 /**< AVR: commands with a context omitted (2 pointers/node). */
+#endif
+
 /*=======================================================================================
  *  Non-AVR Embedded Profile  (STM32, ESP32, RP2040, …)
  *=======================================================================================*/
@@ -317,6 +321,10 @@ extern "C" {
 
 #ifndef CLI_ENABLE_ALIASES
 #define CLI_ENABLE_ALIASES 0 /**< alias support (0 = disabled). */
+#endif
+
+#ifndef CLI_ENABLE_COMMAND_CONTEXT
+#define CLI_ENABLE_COMMAND_CONTEXT 0 /**< commands with a context (0 = omitted, 2 pointers/node). */
 #endif
 
 #endif /* Non-AVR Embedded profile */

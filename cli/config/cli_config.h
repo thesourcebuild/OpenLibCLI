@@ -229,6 +229,10 @@ extern "C" {
 #define CLI_ENABLE_ALIASES 1 /**< Command alias support: 1 = enabled, 0 = omitted. */
 #endif
 
+#ifndef CLI_ENABLE_COMMAND_CONTEXT
+#define CLI_ENABLE_COMMAND_CONTEXT 1 /**< Commands with a context (cli_add_command_ctx()). */
+#endif
+
 #ifndef CLI_ENABLE_TIME_SOURCE
 #define CLI_ENABLE_TIME_SOURCE (CLI_ENABLE_IDLE_TIMEOUT || CLI_ENABLE_PERIODIC_CALLBACK)
 #endif

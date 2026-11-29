@@ -15,6 +15,7 @@ A command-line interface library written in **pure C99** with **100 % static mem
     - [1 — Serial CLI (stdin/stdout)](#1--serial-cli-stdinstdout)
     - [2 — Telnet CLI server](#2--telnet-cli-server)
     - [3 — Embedded (STM32 / ESP32 / RPI PICO / AVR / ARDUINO)](#3--embedded-stm32--esp32--rpi-pico--avr--arduino)
+    - [4 — Python / MicroPython](#4--python--micropython)
   - [Building](#building)
     - [Windows — automatic (recommended)](#windows--automatic-recommended)
     - [Linux / macOS — automatic](#linux--macos--automatic)
@@ -27,6 +28,7 @@ A command-line interface library written in **pure C99** with **100 % static mem
   - [API Reference](#api-reference)
     - [Command Registration](#command-registration)
       - [Command handler signature](#command-handler-signature)
+      - [Commands with a context](#commands-with-a-context)
     - [Privilege Levels and Modes](#privilege-levels-and-modes)
       - [Privilege levels](#privilege-levels)
       - [Built-in modes](#built-in-modes)
@@ -177,6 +179,8 @@ OpenLibCLI/
 │   ├── cli_env_detect.h    Platform detection macros
 │   └── config/             Compile-time tuning (cli_config.h)
 |   └── utils/             
+├── bindings/
+│   └── python/             Python bindings (ctypes) and MicroPython module
 ├── Docs/
 ├── examples/
 │   ├── win_linux/          Windows + Linux demo servers
@@ -248,6 +252,19 @@ See the [`examples-embedded/`](examples-embedded) directory for microcontrollers
     2. Select your board and COM port.
     3. Upload.
     4. Open Serial Monitor at `115200` baud.
+
+### 4 — Python / MicroPython
+
+[`bindings/python/`](bindings/python) holds the Python bindings (ctypes; Python 3.9+) and a
+MicroPython module, both built from this repository's engine:
+
+```bash
+pip install ./bindings/python
+```
+
+See [`bindings/python/README.md`](bindings/python/README.md) for usage and development, and
+[`bindings/python/ports/micropython/README.md`](bindings/python/ports/micropython/README.md)
+for MicroPython.
 
 ---
 
@@ -477,6 +494,35 @@ static int8_t my_handler(cli_struct_t *cli, const char *cmd,
     return CLI_OK;   // or CLI_ERR
 }
 ```
+
+#### Commands with a context
+
+`cli_add_command_ctx()` (or `cli_register_command_ctx()`) registers a command together with
+an opaque `context` pointer, which is passed back to its handler each time it runs. One
+handler can then serve many commands, each with its own data — also commands with the same
+name under different parents. Language bindings use it to route every command to its own
+handler object.
+
+```c
+static int8_t cmd_count(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
+                        const char *argv[], void *context)
+{
+    uint32_t *counter = (uint32_t *)context;
+    (*counter)++;
+    cli_println(cli, "%s: %lu", cmd, (unsigned long)*counter);
+    return CLI_OK;
+}
+
+static uint32_t s_rx, s_tx;
+
+cli_register_command_ctx(&s_cli, h_rx, "count", cmd_count, &s_rx,
+    CLI_PRIV_USER, CLI_MODE_ANY, "Count received packets");
+cli_register_command_ctx(&s_cli, h_tx, "count", cmd_count, &s_tx,
+    CLI_PRIV_USER, CLI_MODE_ANY, "Count sent packets");
+```
+
+Available when `CLI_ENABLE_COMMAND_CONTEXT` is 1 (the desktop default; the embedded profile
+leaves it out, as it costs two pointers per command node).
 
 ---
 

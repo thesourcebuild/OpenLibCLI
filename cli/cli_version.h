@@ -39,10 +39,10 @@ extern "C" {
 #define CLI_VERSION_MAJOR 0
 
 /** @brief Minor version number. Incremented on backward-compatible additions. */
-#define CLI_VERSION_MINOR 3
+#define CLI_VERSION_MINOR 4
 
 /** @brief Revision / patch number. Incremented on bug-fix releases. */
-#define CLI_VERSION_REVISION 19
+#define CLI_VERSION_REVISION 0
 
 /**
  * @brief Packed version word: 0x00MMmmrr (major, minor, revision).
@@ -77,7 +77,7 @@ extern "C" {
 #define CLI_VERSION_XSTR(v) CLI_VERSION_STR(v)
 
 /**
- * @brief Human-readable version string, for example @c "0.3.19".
+ * @brief Human-readable version string, for example @c "0.4.0".
  *
  * Built from the individual numeric components via the stringify helpers.
  */

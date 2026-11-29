@@ -1,0 +1,61 @@
+[build-system]
+# 77: the SPDX license expression (license = "MIT", PEP 639)
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openlibcli"
+dynamic = ["version"]
+description = "Python bindings for the OpenLibCLI engine (C ctypes)"
+authors = [
+    { name = "Muhammad Hassaan Shah" },
+]
+license = "MIT"
+readme = "README.md"
+requires-python = ">=3.9"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: C",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/thesourcebuild/OpenLibCLI"
+Source = "https://github.com/thesourcebuild/OpenLibCLI/tree/master/bindings/python"
+Issues = "https://github.com/thesourcebuild/OpenLibCLI/issues"
+
+[tool.setuptools.dynamic]
+version = { file = "version" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+openlibcli = ["py.typed"]
+
+[tool.cibuildwheel]
+test-requires = "pytest"
+test-command = "pytest {package}/tests"
+
+[tool.pyrefly]
+search-path = [
+    "src",
+    "examples",
+    "examples/win_linux/pipe",
+    "examples/win_linux/serial",
+    "examples/win_linux/telnet",
+    "examples/linux/unix_socket",
+    "examples-micropython",
+    "tests"
+]
