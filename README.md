@@ -102,7 +102,6 @@ The following PVS-Studio diagnostics are suppressed with `//-V::` annottions in 
 | Rule | Count | Reason |
 |------|-------|--------|
 | `V1051` | 1 | False positive — `history_last` is compared character-by-character against the new line; PVS suggests `history_head` should be checked instead. The comparison is correct as-is. |
-| `V2565` | 1 | Recursion in `cli_remove_command_recursive`. |
 | `V2600` | 2 | `cli_snprintf` / `cli_sscanf` wrappers — these intentionally call `snprintf`/`sscanf`. |
 | `V2600` | 3 | AVR `vsnprintf_P` calls — `P` variant is required on AVR for flash-string access, but PVS flags it the same as `snprintf`. Suppressed with `//-V:vsnprintf_P:2600`. |
 | `V2604` | 19 | Variadic functions — `va_start`/`va_end` usage is required for `printf`-style formatting and is correctly paired across all paths. |

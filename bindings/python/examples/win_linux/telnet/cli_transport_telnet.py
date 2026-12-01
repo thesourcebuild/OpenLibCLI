@@ -298,24 +298,7 @@ class TelnetTransport(BaseTransport):
                 out = byte
 
         elif state == _STATE_IAC:
-            self._state = _STATE_NORMAL
-            if byte == IAC:
-                out = 0xFF
-            elif byte in (DO, DONT, WILL, WONT):
-                self._verb = byte
-                self._state = _STATE_VERB
-            elif byte == SB:
-                self._sb_len = 0
-                self._state = _STATE_SB
-            elif byte == EC:
-                # Editing commands become the line editor's keys: Backspace, Ctrl+U
-                out = 0x08
-            elif byte == EL:
-                out = 0x15
-            elif byte == AYT:
-                # Answered with a bell, which leaves the line being edited intact
-                self._send_all(b"\x07")
-            # Others (NOP, GA, IP, AO, BRK, DM) mean nothing to a line editor
+            out = self._command(byte)
 
         elif state == _STATE_VERB:
             self._state = _STATE_NORMAL
@@ -337,10 +320,34 @@ class TelnetTransport(BaseTransport):
                 self._state = _STATE_SB
                 self._sb_byte(0xFF)
             else:
-                # IAC <command> inside SB: the block was never ended; parse it normally
-                self._state = _STATE_IAC
-                out = self._process_byte(byte)
+                # IAC <command> inside SB: the block was never ended. The command is handled
+                # as after any IAC, which ends the block.
+                out = self._command(byte)
 
+        return out
+
+    def _command(self, byte: int) -> int | None:
+        """Act on the byte after an IAC (also an IAC <command> inside an unterminated
+        sub-negotiation); return the data byte it gives, if any."""
+        out = None
+        self._state = _STATE_NORMAL
+        if byte == IAC:
+            out = 0xFF
+        elif byte in (DO, DONT, WILL, WONT):
+            self._verb = byte
+            self._state = _STATE_VERB
+        elif byte == SB:
+            self._sb_len = 0
+            self._state = _STATE_SB
+        elif byte == EC:
+            # Editing commands become the line editor's keys: Backspace, Ctrl+U
+            out = 0x08
+        elif byte == EL:
+            out = 0x15
+        elif byte == AYT:
+            # Answered with a bell, which leaves the line being edited intact
+            self._send_all(b"\x07")
+        # Others (NOP, GA, IP, AO, BRK, DM) mean nothing to a line editor
         return out
 
     def _sb_byte(self, byte: int) -> None:

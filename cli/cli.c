@@ -216,10 +216,13 @@
  */
 #define CLI_DIAG(cli, s) cli_diag((cli), CMD_STR(s), NULL, NULL)
 
-#define CLI_CMD_IS_IN_USE(cmd_)  ((((cmd_)->flags) & CLI_CMD_FLAG_IN_USE) != 0U)
-#define CLI_CMD_IS_HIDDEN(cmd_)  ((((cmd_)->flags) & CLI_CMD_FLAG_HIDDEN) != 0U)
-#define CLI_CMD_SET_IN_USE(cmd_) ((cmd_)->flags = (uint8_t)((cmd_)->flags | CLI_CMD_FLAG_IN_USE))
-#define CLI_CMD_SET_HIDDEN(cmd_) ((cmd_)->flags = (uint8_t)((cmd_)->flags | CLI_CMD_FLAG_HIDDEN))
+#define CLI_CMD_IS_IN_USE(cmd_)   ((((cmd_)->flags) & CLI_CMD_FLAG_IN_USE) != 0U)
+#define CLI_CMD_IS_HIDDEN(cmd_)   ((((cmd_)->flags) & CLI_CMD_FLAG_HIDDEN) != 0U)
+#define CLI_CMD_IS_REMOVING(cmd_) ((((cmd_)->flags) & CLI_CMD_FLAG_REMOVING) != 0U)
+#define CLI_CMD_SET_IN_USE(cmd_)  ((cmd_)->flags = (uint8_t)((cmd_)->flags | CLI_CMD_FLAG_IN_USE))
+#define CLI_CMD_SET_HIDDEN(cmd_)  ((cmd_)->flags = (uint8_t)((cmd_)->flags | CLI_CMD_FLAG_HIDDEN))
+#define CLI_CMD_SET_REMOVING(cmd_)                                                               \
+  ((cmd_)->flags = (uint8_t)((cmd_)->flags | CLI_CMD_FLAG_REMOVING))
 
 /*=======================================================================================
  * Private Types
@@ -441,6 +444,8 @@ static bool cli_print_help_cb(cli_struct_t *cli, cli_cmd_handle_t h, const char 
 
 static bool cli_cmd_selectable(const cli_struct_t *cli, const cli_cmd_struct_t *cmd,
                                cli_cmd_handle_t parent);
+static bool cli_cmd_usable(const cli_struct_t *cli, const cli_cmd_struct_t *cmd);
+static bool cli_cmd_handler_below(const cli_struct_t *cli, cli_cmd_handle_t container);
 static const char *cli_cmd_prefix_text(const cli_cmd_struct_t *cmd, const char *word);
 static bool cli_cmd_exact(const cli_cmd_struct_t *cmd, const char *word);
 static bool cli_name_taken(const cli_struct_t *cli, cli_cmd_handle_t parent, cli_mode_t mode,
@@ -456,7 +461,7 @@ static void cli_foreach_match(cli_struct_t *cli, const char *prefix, cli_cmd_han
                               bool with_root, cli_match_cb_t cb, cli_match_ctx_struct_t *ctx);
 static int8_t cli_resolve_one(cli_struct_t *cli, const char *word, cli_cmd_handle_t parent,
                               cli_cmd_handle_t shadow, cli_cmd_handle_t *out);
-static bool cli_has_any_match(cli_struct_t *cli, const char *word, cli_cmd_handle_t parent);
+static bool cli_has_any_match(const cli_struct_t *cli, const char *word, cli_cmd_handle_t parent);
 static bool cli_cmd_has_children(const cli_struct_t *cli, cli_cmd_handle_t parent);
 #if CLI_ENABLE_ALIASES
 static bool cli_cmd_has_registered_children(const cli_struct_t *cli, cli_cmd_handle_t parent);
@@ -2004,21 +2009,23 @@ OPENLIBCLI_API int8_t cli_remove_command(cli_struct_t *cli, cli_cmd_handle_t han
   return rc;
 }
 
-//-V::2565
 OPENLIBCLI_API int8_t cli_remove_command_recursive(cli_struct_t *cli, cli_cmd_handle_t handle) {
   int8_t rc = CLI_ERR;
 
   if (cli_handle_valid(cli, handle)) {
-    bool removed_child = True;
+    /* Mark the subtree while its parent links are intact: removing a command detaches its
+     * children, so no command could be found through them afterwards. */
+    for (cli_poolsize_t i = 0; i < cli->cmd_pool_size; i++) {
+      cli_cmd_struct_t *cmd = &cli->cmd_pool[i];
+      if (CLI_CMD_IS_IN_USE(cmd) && cli_is_within(cli, cmd->parent, handle)) {
+        CLI_CMD_SET_REMOVING(cmd);
+      }
+    }
 
-    while (removed_child) {
-      removed_child = False;
-      for (cli_poolsize_t i = 0; i < cli->cmd_pool_size; i++) {
-        if (CLI_CMD_IS_IN_USE(&cli->cmd_pool[i]) && cli->cmd_pool[i].parent == handle) {
-          (void)cli_remove_command_recursive(cli, i);
-          removed_child = True;
-          break;
-        }
+    /* Then remove it; removing a command clears its slot, the mark included. */
+    for (cli_poolsize_t i = 0; i < cli->cmd_pool_size; i++) {
+      if (CLI_CMD_IS_REMOVING(&cli->cmd_pool[i])) {
+        (void)cli_remove_command(cli, (cli_cmd_handle_t)i);
       }
     }
 
@@ -4455,13 +4462,65 @@ static void cli_foreach_match(cli_struct_t *cli, const char *word, cli_cmd_handl
  */
 static bool cli_cmd_selectable(const cli_struct_t *cli, const cli_cmd_struct_t *cmd,
                                cli_cmd_handle_t parent) {
-  bool allowed =
-      (CLI_CMD_IS_IN_USE(cmd) && cmd->parent == parent && cmd->privilege <= cli->privilege &&
-       (cmd->mode == CLI_MODE_ANY || cmd->mode == cli->mode));
+  bool selectable = (cmd->parent == parent && cli_cmd_usable(cli, cmd));
 
-  /* Recursion follows the parent links downwards, so it ends at the tree's leaves. */
-  return allowed && (cli_cmd_runnable(cmd) ||
-                     cli_cmd_has_children(cli, (cli_cmd_handle_t)(cmd - cli->cmd_pool)));
+  if (selectable && !cli_cmd_runnable(cmd)) {
+    selectable = cli_cmd_handler_below(cli, (cli_cmd_handle_t)(cmd - cli->cmd_pool));
+  }
+
+  return selectable;
+}
+
+/**
+ * @brief Test whether @p cmd is in use and allowed at the session's privilege level and in
+ *        its mode (hidden commands included).
+ *
+ * @param[in] cli  Active CLI session.
+ * @param[in] cmd  Command node.
+ *
+ * @return @c true if the session may use the command.
+ */
+static bool cli_cmd_usable(const cli_struct_t *cli, const cli_cmd_struct_t *cmd) {
+  return (CLI_CMD_IS_IN_USE(cmd) && cmd->privilege <= cli->privilege &&
+          (cmd->mode == CLI_MODE_ANY || cmd->mode == cli->mode));
+}
+
+/**
+ * @brief Test whether a command with a handler lies below @p container and is reached from
+ *        it through usable commands only (@c cli_cmd_usable()): the command itself and every
+ *        command between the two.
+ *
+ * Each usable command with a handler is followed up its parent links, so the tree is never
+ * searched downwards.
+ *
+ * @param[in] cli        Active CLI session.
+ * @param[in] container  Command node to look below.
+ *
+ * @return @c true when such a command exists.
+ */
+static bool cli_cmd_handler_below(const cli_struct_t *cli, cli_cmd_handle_t container) {
+  bool found = False;
+
+  for (cli_poolsize_t i = 0; i < cli->cmd_pool_size && !found; i++) {
+    const cli_cmd_struct_t *cmd = &cli->cmd_pool[i];
+
+    if (cli_cmd_usable(cli, cmd) && cli_cmd_runnable(cmd)) {
+      cli_cmd_handle_t node = cmd->parent;
+      bool usable_path = True;
+
+      /* Each step moves one level up; a tree cannot be deeper than the pool. */
+      for (cli_poolsize_t steps = 0;
+           steps <= cli->cmd_pool_size && node != container && usable_path; steps++) {
+        usable_path = cli_handle_valid(cli, node) && cli_cmd_usable(cli, &cli->cmd_pool[node]);
+        if (usable_path) {
+          node = cli->cmd_pool[node].parent;
+        }
+      }
+      found = (node == container);
+    }
+  }
+
+  return found;
 }
 
 /**
@@ -4783,16 +4842,31 @@ static int8_t cli_resolve_one(cli_struct_t *cli, const char *word, cli_cmd_handl
 /**
  * @brief Test whether any command under @p parent matches @p word.
  *
+ * The matches are those @c cli_resolve_one() counts without a submenu: the name or an alias
+ * equal to @p word, or, for a command that is not hidden, starting with it. A word that
+ * several commands match counts too: the error is reported against this level.
+ *
  * @param[in] cli     Active CLI session.
  * @param[in] word    Prefix to test.
  * @param[in] parent  Root of the sub-tree to search.
  *
  * @return @c true when at least one match exists, otherwise @c false.
  */
-static bool cli_has_any_match(cli_struct_t *cli, const char *word, cli_cmd_handle_t parent) {
-  cli_cmd_handle_t unused;
-  /* Ambiguous still counts as "matches here": the error is reported against this level. */
-  return (cli_resolve_one(cli, word, parent, CLI_CMD_INVALID, &unused) != CLI_ERR);
+static bool cli_has_any_match(const cli_struct_t *cli, const char *word, cli_cmd_handle_t parent) {
+  bool found = False;
+  /* An empty word (a quoted "") names no command: as a prefix it would match them all. */
+  cli_poolsize_t scan = (word[0] != '\0') ? cli->cmd_pool_size : 0;
+
+  for (cli_poolsize_t i = 0; i < scan && !found; i++) {
+    const cli_cmd_struct_t *cmd = &cli->cmd_pool[i];
+
+    if (cli_cmd_selectable(cli, cmd, parent)) {
+      found = cli_cmd_exact(cmd, word) ||
+              (!CLI_CMD_IS_HIDDEN(cmd) && cli_cmd_prefix_text(cmd, word) != NULL);
+    }
+  }
+
+  return found;
 }
 
 /**

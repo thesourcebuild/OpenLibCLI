@@ -937,6 +937,85 @@ static void test_remove_detaches_children(void) {
   TEST_END();
 }
 
+static void test_remove_subtree(void) {
+  static const char *const levels[] = {"l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7"};
+  cli_cmd_handle_t lab;
+  cli_cmd_handle_t node;
+  cli_poolsize_t count;
+
+  TEST_START("remove_subtree");
+  session_new();
+  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "keep", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  count = s_cli.cmd_pool_count;
+  /* lab: a chain of eight submenus ending in a command, and a command beside the chain (a
+   * submenu with a handler is entered when typed on its own) */
+  lab = cli_add_command(&s_cli, CLI_CMD_ROOT, "lab", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, lab, "side", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  node = lab;
+  for (size_t i = 0U; i < sizeof(levels) / sizeof(levels[0]); i++) {
+    node = cli_add_command(&s_cli, node, levels[i], cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  }
+  (void)cli_add_command(&s_cli, node, "deep", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  ASSERT_EQ(s_cli.cmd_pool_count, count + 11);
+  session_start();
+
+  /* Inside the subtree, three levels down */
+  type("lab\rl0\rl1\r");
+  ASSERT_EQ(s_cli.nav_depth, 3);
+
+  ASSERT_EQ(cli_remove_command_recursive(&s_cli, lab), CLI_OK);
+  ASSERT_EQ(s_cli.cmd_pool_count, count);
+  ASSERT_EQ(s_cli.context, CLI_CMD_ROOT);
+  ASSERT_EQ(s_cli.nav_depth, 0);
+  for (cli_poolsize_t i = 0; i < s_cli.cmd_pool_size; i++) {
+    ASSERT_EQ(s_cli.cmd_pool[i].flags & CLI_CMD_FLAG_REMOVING, 0);
+  }
+
+  out_clear();
+  type("lab\r");
+  ASSERT_OUT("% Unknown command: lab");
+  out_clear();
+  type("keep\r");
+  ASSERT_OUT("RAN:keep");
+  TEST_END();
+}
+
+static cli_cmd_handle_t s_drop_root; /* the subtree cmd_drop_subtree() removes */
+
+static int8_t cmd_drop_subtree(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
+                               const char *argv[]) {
+  (void)cmd;
+  (void)argc;
+  (void)argv;
+  return cli_remove_command_recursive(cli, s_drop_root);
+}
+
+static void test_command_removes_enclosing_subtree(void) {
+  cli_cmd_handle_t inner;
+  cli_poolsize_t count;
+
+  TEST_START("command_removes_enclosing_subtree");
+  session_new();
+  count = s_cli.cmd_pool_count;
+  s_drop_root =
+      cli_add_command(&s_cli, CLI_CMD_ROOT, "lab", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  inner = cli_add_command(&s_cli, s_drop_root, "inner", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, inner, "drop", cmd_drop_subtree, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  session_start();
+
+  type("lab\rinner\r");
+  ASSERT_EQ(s_cli.context, inner);
+  /* The running command removes the submenus it runs in: the session leaves them */
+  type("drop\r");
+  ASSERT_EQ(s_cli.cmd_pool_count, count);
+  ASSERT_EQ(s_cli.context, CLI_CMD_ROOT);
+  ASSERT_EQ(s_cli.nav_depth, 0);
+  out_clear();
+  type("\r");
+  ASSERT_OUT("rtr> ");
+  TEST_END();
+}
+
 /*=======================================================================================
  * Line Editor
  *=======================================================================================*/
@@ -1819,6 +1898,30 @@ static void test_registration_rules(void) {
   ASSERT_EQ(cli_set_enable_secret(&s_cli, long_secret), CLI_ERR);
   ASSERT_STR_EQ(s_cli.enable_privilege_secret, "ok");
 #endif
+  TEST_END();
+}
+
+static void test_hidden_command_shadows_only_exactly(void) {
+  cli_cmd_handle_t menu;
+
+  TEST_START("hidden_command_shadows_only_exactly");
+  session_new();
+  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "debug", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  menu = cli_add_command(&s_cli, CLI_CMD_ROOT, "lab", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  /* A hidden command matches only its full name: "debug" does not reach "debugger", so it
+   * does not take the root keyword over either. */
+  cli_hide_command(&s_cli, cli_add_command(&s_cli, menu, "debugger", cmd_echo, CLI_PRIV_USER,
+                                           CLI_MODE_ANY, ""));
+  session_start();
+  type("lab\r");
+
+  out_clear();
+  type("debug\r");
+  ASSERT_OUT("RAN:debug");
+  ASSERT_NOT_OUT("ARGS");
+  out_clear();
+  type("debugger\r");
+  ASSERT_OUT("ARGS");
   TEST_END();
 }
 
@@ -2856,6 +2959,40 @@ static void test_unusable_container_hidden(void) {
   out_clear();
   type("debug memory\r");
   ASSERT_OUT("RAN:memory");
+  TEST_END();
+}
+
+static void test_container_reached_through_privileged_level(void) {
+  cli_cmd_handle_t svc;
+  cli_cmd_handle_t admin;
+
+  TEST_START("container_reached_through_privileged_level");
+  session_new();
+  /* svc's only command lies below a privileged submenu */
+  svc = cli_add_command(&s_cli, CLI_CMD_ROOT, "svc", NULL, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  admin = cli_add_command(&s_cli, svc, "admin", NULL, CLI_PRIV_PRIVILEGED, CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, admin, "reset", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  /* hollow: submenus without a command to run below them */
+  (void)cli_add_command(
+      &s_cli, cli_add_command(&s_cli, CLI_CMD_ROOT, "hollow", NULL, CLI_PRIV_USER, CLI_MODE_ANY, ""),
+      "void", NULL, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  session_start();
+
+  type("svc admin reset\r");
+  ASSERT_OUT("% Unknown command: svc");
+  out_clear();
+  type("help\r");
+  ASSERT_NOT_OUT("svc");
+  ASSERT_NOT_OUT("hollow");
+
+  type("enable\r");
+  out_clear();
+  type("svc admin reset\r");
+  ASSERT_OUT("RAN:reset");
+  out_clear();
+  type("help\r");
+  ASSERT_OUT("svc");
+  ASSERT_NOT_OUT("hollow"); /* nothing to run below it, at any privilege */
   TEST_END();
 }
 
@@ -5522,6 +5659,8 @@ int main(void) {
   RUN_SUITE(test_add_command_validation);
   RUN_SUITE(test_reinit_clears_pool);
   RUN_SUITE(test_remove_detaches_children);
+  RUN_SUITE(test_remove_subtree);
+  RUN_SUITE(test_command_removes_enclosing_subtree);
 
   printf("\n--- line editor ---\n");
   RUN_SUITE(test_csi_with_parameters);
@@ -5592,6 +5731,7 @@ int main(void) {
   RUN_SUITE(test_help_and_completion_ui);
   RUN_SUITE(test_help_offers_cr_only_when_runnable);
   RUN_SUITE(test_shadowed_root_keyword);
+  RUN_SUITE(test_hidden_command_shadows_only_exactly);
   RUN_SUITE(test_remove_relocates_descendants);
   RUN_SUITE(test_engine_rejects_bad_transport);
 
@@ -5646,6 +5786,7 @@ int main(void) {
   RUN_SUITE(test_submenu_entered_after_mode_switch);
   RUN_SUITE(test_new_mode_starts_at_root);
   RUN_SUITE(test_unusable_container_hidden);
+  RUN_SUITE(test_container_reached_through_privileged_level);
 #if CLI_ENABLE_AUTH
   RUN_SUITE(test_enable_callback_relogin);
 #endif

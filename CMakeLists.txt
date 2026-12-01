@@ -219,6 +219,15 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     target_include_directories(fuzz_cli_engine PRIVATE cli)
     target_link_libraries(fuzz_cli_engine PRIVATE ${PLATFORM_LIBS})
     add_test(NAME cli_engine_fuzz COMMAND fuzz_cli_engine)
+
+    # Telnet transport (examples/win_linux/telnet) over a loopback TCP connection.
+    add_executable(test_telnet_transport
+        tests/test_telnet_transport.c
+        examples/win_linux/telnet/cli_transport_telnet.c
+        ${CLI_SOURCES})
+    target_include_directories(test_telnet_transport PRIVATE cli examples/win_linux/telnet)
+    target_link_libraries(test_telnet_transport PRIVATE ${PLATFORM_LIBS})
+    add_test(NAME telnet_transport COMMAND test_telnet_transport)
 endif()
 
 # =========================================================================
@@ -322,8 +331,9 @@ endif()
 # =========================================================================
 if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
     set(CLI_LTO_TARGETS)
-    foreach(_t cli_shared test_cli_args_parse test_cli_engine fuzz_cli_engine cli_server_telnet
-               cli_server_tcp cli_server_serial cli_server_pipe cli_server_unix_socket)
+    foreach(_t cli_shared test_cli_args_parse test_cli_engine fuzz_cli_engine test_telnet_transport
+               cli_server_telnet cli_server_tcp cli_server_serial cli_server_pipe
+               cli_server_unix_socket)
         if(TARGET ${_t})
             list(APPEND CLI_LTO_TARGETS ${_t})
         endif()

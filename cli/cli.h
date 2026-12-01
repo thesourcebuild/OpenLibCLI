@@ -194,8 +194,10 @@ extern "C" {
 #define CLI_MODE_CONFIG    ((cli_mode_t)3)  /**< Global configuration mode. */
 #define CLI_MODE_USER_BASE ((cli_mode_t)20) /**< First available user-defined mode index. */
 
-#define CLI_CMD_FLAG_HIDDEN ((uint8_t)0x01)
-#define CLI_CMD_FLAG_IN_USE ((uint8_t)0x02)
+#define CLI_CMD_FLAG_HIDDEN   ((uint8_t)0x01)
+#define CLI_CMD_FLAG_IN_USE   ((uint8_t)0x02)
+/** Internal: set only while @c cli_remove_command_recursive() runs, on the commands it removes. */
+#define CLI_CMD_FLAG_REMOVING ((uint8_t)0x04)
 
 /** @} */
 
@@ -1634,15 +1636,17 @@ OPENLIBCLI_API int8_t cli_cmd_add_alias(cli_struct_t *cli, cli_cmd_handle_t hand
 OPENLIBCLI_API int8_t cli_remove_command(cli_struct_t *cli, cli_cmd_handle_t handle);
 
 /**
- * @brief Remove a command node and all of its descendants from the command
- * tree.  Recursively remove a command subtree.
- * Depth-first: removes all descendant nodes before removing @p handle itself.
+ * @brief Remove a command node and all of its descendants (its subtree) from the command
+ *        tree.
+ *
+ * Each command is removed as by @c cli_remove_command(): a session inside any submenu of
+ * the subtree is moved to @p handle's parent.
  *
  * @param[in] cli     Active CLI session.
  * @param[in] handle  Handle of the root command to remove.
  *
- * @return @c CLI_OK if @p handle was successfully removed (descendant errors
- *         are silently ignored), or @c CLI_ERR for an invalid handle.
+ * @return @c CLI_OK when @p handle and its subtree were removed, or @c CLI_ERR for an
+ *         invalid handle.
  */
 OPENLIBCLI_API int8_t cli_remove_command_recursive(cli_struct_t *cli, cli_cmd_handle_t handle);
 
