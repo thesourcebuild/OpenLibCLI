@@ -85,7 +85,7 @@ copy its two files to the board and run the `openlibcli_*.py` one. Both have com
 | Folder | Transport | Connect with |
 |--------|-----------|--------------|
 | [`serial/`](../../examples-micropython/serial) | `cli_transport_serial.py`: the serial console (USB CDC or UART), MicroPython's stdin and stdout | A serial terminal at 115200 baud |
-| [`telnet/`](../../examples-micropython/telnet) | `cli_transport_telnet.py`: Telnet over WiFi (Pico W, ESP32, ...) or the unix port's network; set `WIFI_SSID` and `WIFI_PASSWORD` in `openlibcli_telnet.py` | `telnet <board address> 2323` |
+| [`telnet/`](../../examples-micropython/telnet) | `cli_transport_telnet.py`: Telnet over WiFi (Pico W, Pico 2 W, ESP32) or the unix port's network, with the WiFi connection manager `wifi_prov_mgr.py`; set `WIFI_SSID` and `WIFI_PASSWORD` in `openlibcli_telnet.py` | `telnet <board address> 2323` |
 
 Like the C embedded demos, both start the session again on `exit`, `quit` and the idle
 timeout, and lock the input after failed logins (`AUTH_FAILURE_MODE_LOCKOUT`). Between keys
@@ -96,7 +96,9 @@ they wait for input (`select.poll`) instead of spinning.
   `micropython.kbd_intr(-1)` passes it to the CLI instead.
 - **Telnet:** one client at a time; a client that connects while a session runs is turned
   away. A client that goes silent is probed with Telnet NOPs, so a dead connection ends its
-  session. A Pico W rejoins the WiFi network when it is dropped from it.
+  session. `wifi_prov_mgr.py` keeps the WiFi connection (retries with backoff, radio restart
+  after repeated failures, `show wifi`); see the
+  [examples README](../../examples-micropython/README.md#3-telnet-example-wifi-boards).
 
 ---
 
@@ -110,6 +112,7 @@ they wait for input (`select.poll`) instead of spinning.
 | `openlibcli/modopenlibcli.c` | The module: `Session` type and constants |
 | `tests/test_openlibcli.py` | Module tests, run with a MicroPython that has the module |
 | `tests/test_telnet_transport.py` | Tests of the example Telnet transport (a port with sockets: unix) |
+| `tests/test_wifi_prov_mgr.py` | Tests of the example WiFi manager, on a fake clock and fake WLANs (any port): every row of `SCENARIOS.md` in OpenLibCLI-Embedded-Demos' `common/wifi_prov_mgr`, which its C tests also run; a scenario that changes goes into both |
 
 ### Building
 
@@ -167,7 +170,7 @@ its downloads and lock file there.)
 ### Testing
 
 Build MicroPython's unix (or Windows) port with the module and run the tests. The Windows
-port has no sockets, so it runs only the module tests:
+port has no sockets, so it skips the Telnet transport tests:
 
 ```bash
 # Linux / WSL (gcc, make, python3); in WSL a folder on drive C: is /mnt/c/...
@@ -175,6 +178,7 @@ scripts/build_micropython_unix.sh ~/micropython-1.29.0
 cd ports/micropython/tests
 ../build/linux/micropython-1.29.0/unix/micropython test_openlibcli.py
 ../build/linux/micropython-1.29.0/unix/micropython test_telnet_transport.py
+../build/linux/micropython-1.29.0/unix/micropython test_wifi_prov_mgr.py
 ```
 
 ```bat
@@ -182,6 +186,7 @@ cd ports/micropython/tests
 scripts\build_micropython_windows.bat C:\micropython\micropython-1.29.0
 cd ports\micropython\tests
 ..\build\win32\micropython-1.29.0\windows\micropython.exe test_openlibcli.py
+..\build\win32\micropython-1.29.0\windows\micropython.exe test_wifi_prov_mgr.py
 ```
 
 ---

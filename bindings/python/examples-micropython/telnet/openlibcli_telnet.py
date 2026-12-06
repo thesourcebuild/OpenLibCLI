@@ -2,17 +2,20 @@
 OpenLibCLI Telnet server for MicroPython network boards (Pico W, ESP32, ...) and the unix
 port.
 
-Copy cli_transport_telnet.py and this file to the board, set WIFI_SSID and WIFI_PASSWORD
-below, and run it; then connect with `telnet <board address> 2323`. One client at a time: a
-client that connects while a session runs is turned away.
+Copy cli_transport_telnet.py, wifi_prov_mgr.py and this file to the board, set WIFI_SSID
+and WIFI_PASSWORD below, and run it; then connect with `telnet <board address> 2323`. One
+client at a time: a client that connects while a session runs is turned away.
+
+The WiFi connection is wifi_prov_mgr's: it joins, backs off after a failure, waits for the
+driver's own recovery, and restarts the radio after repeated failures. `show wifi` shows its
+state, and a radio restart ends the session (its connection is gone).
 """
 
 import select
 import socket
-import sys
-import time
 
 import openlibcli
+import wifi_prov_mgr
 from cli_transport_telnet import TelnetTransport
 
 WIFI_SSID = "your-network"
@@ -21,7 +24,8 @@ WIFI_PASSWORD = "your-password"
 PORT = 2323
 
 # Longest wait for input in the session loop (the engine's CLI_TRANSPORT_POLL_MS): timers
-# such as the idle timeout still run in between.
+# such as the idle timeout still run in between. The WiFi manager shortens it to its own
+# poll period (50 ms).
 POLL_MS = 1000
 
 BANNER = (
@@ -44,6 +48,10 @@ try:
         _led = Pin(25, Pin.OUT)
 except Exception:
     _led = None
+
+# What `led` last set. On the Pico W the LED is on the WiFi chip, which a radio restart
+# powers off: the WiFi event callback sets it again.
+_led_value = 0
 
 
 class DemoAppData:
@@ -85,7 +93,7 @@ def demo_setup_session(session, app, session_id, rx_packets, tx_packets, banner)
     session.cli_set_periodic_interval(5)
 
 
-def demo_register_commands(session):
+def demo_register_commands(session, wifi):
     session.cli_add_builtin_commands()
 
     def cmd_hostname(s, cmd, argc, argv):
@@ -146,7 +154,19 @@ def demo_register_commands(session):
         "Show interface status",
     )
 
+    def cmd_show_wifi(s, cmd, argc, argv):
+        for line in wifi_prov_mgr.show_wifi_lines(wifi):
+            s.cli_println(line)
+        return openlibcli.CLI_OK
+
+    session.cli_add_command(
+        show_h, "wifi", cmd_show_wifi,
+        openlibcli.PRIV_USER, openlibcli.MODE_ANY,
+        "WiFi state, connection and counters",
+    )
+
     def cmd_led(s, cmd, argc, argv):
+        global _led_value
         if argc < 2:
             s.cli_println("Usage: led <on|off>")
             return openlibcli.CLI_ERR
@@ -154,9 +174,11 @@ def demo_register_commands(session):
             s.cli_println("No LED pin available")
             return openlibcli.CLI_ERR
         if argv[1] == "on":
+            _led_value = 1
             _led.value(1)
             s.cli_println("LED turned on")
         elif argv[1] == "off":
+            _led_value = 0
             _led.value(0)
             s.cli_println("LED turned off")
         else:
@@ -251,38 +273,35 @@ def demo_register_commands(session):
     )
 
 
-def wifi_connect():
-    """Join the WiFi network, retrying until it succeeds.
+def wifi_start():
+    """Bring the station up (the boot bring-up; after repeated failures the manager restarts
+    the radio itself) and start the manager, which joins from its first poll(). A host port
+    (unix) uses the host's network."""
+    wlan = None
+    if network is not None and hasattr(network, "WLAN"):
+        wlan = network.WLAN(network.STA_IF)
+        wlan.active(True)
+    wifi = wifi_prov_mgr.WifiProvMgr(wifi_prov_mgr.link_for(wlan), WIFI_SSID, WIFI_PASSWORD)
 
-    Return the interface, or None on a board without WiFi (or a host port).
-    """
-    if network is None or not hasattr(network, "WLAN"):
-        return None
-    wlan = network.WLAN(network.STA_IF)
-    wlan.active(True)
-    while not wlan.isconnected():
-        print("Connecting to %s ..." % WIFI_SSID)
-        wlan.connect(WIFI_SSID, WIFI_PASSWORD)
-        deadline = time.ticks_add(time.ticks_ms(), 20000)  # each attempt: up to 20 s
-        while not wlan.isconnected() and time.ticks_diff(deadline, time.ticks_ms()) > 0:
-            time.sleep_ms(200)
-        if not wlan.isconnected():
-            print("WiFi connection failed (status %d), retrying" % wlan.status())
-    print("WiFi connected:", wlan.ifconfig()[0])
-    return wlan
+    def wifi_event(event):
+        """The manager's events: the log line, and what the demo does on them."""
+        line = "WIFI " + wifi_prov_mgr.EVENT_NAMES[event.id]
+        if event.reason != wifi_prov_mgr.NONE:
+            line += " reason=" + wifi_prov_mgr.REASON_NAMES[event.reason]
+        if event.id == wifi_prov_mgr.EVENT_FAILED:
+            line += " code=%d retry_ms=%d" % (event.raw, event.retry_ms)
+        print(line)
+        if event.id == wifi_prov_mgr.EVENT_CONNECTED:
+            print("WiFi connected: %s (telnet port %d)" % (wifi.info()["ip"] or "host network",
+                                                          PORT))
+        elif event.id == wifi_prov_mgr.EVENT_RADIO_RESTARTED and _led is not None:
+            # On the Pico W the LED is on the WiFi chip, which the restart powered off
+            _led.value(_led_value)
 
-
-def wifi_keep_connected(wlan):
-    """Join the network again when the Pico W was dropped from it.
-
-    Its WiFi chip rejoins by itself after a lost signal (connecting, then waiting for an
-    address), but not after the access point disconnected it or an attempt failed. (ESP32
-    reconnects by itself in every case.)
-    """
-    if wlan is not None and sys.platform == "rp2" and wlan.status() in (
-            network.STAT_IDLE, network.STAT_CONNECT_FAIL, network.STAT_NO_AP_FOUND,
-            network.STAT_WRONG_PASSWORD):
-        wlan.connect(WIFI_SSID, WIFI_PASSWORD)
+    wifi.set_event_cb(wifi_event)
+    print("Connecting to %s ..." % WIFI_SSID)
+    wifi.start()
+    return wifi
 
 
 def ready(poller, timeout_ms):
@@ -299,27 +318,32 @@ def turn_away(listener, waiting):
         client.close()
 
 
-def serve(client, session_num, listener, waiting, wlan):
-    """Run a session for one client until its connection ends; return the engine's result."""
+def serve(client, session_num, listener, waiting, wifi):
+    """Run a session for one client until its connection ends or the radio restarts; return
+    the engine's result."""
     transport = TelnetTransport(client)
     session = openlibcli.Session("PicoCLI", transport)
     # The client's window width (NAWS) goes to the line editor, also after a resize
     transport.set_session(session)
     demo_setup_session(session, DemoAppData(session_num, 12345, 11000), session_num, 12345,
                        11000, BANNER)
-    demo_register_commands(session)
+    demo_register_commands(session, wifi)
+    restarts = wifi.counters["radio_restarts"]
 
     session.cli_start()
     try:
         while True:
             turn_away(listener, waiting)
-            # A session whose client is unreachable after a rejoin ends through the
-            # transport's keepalive probes
-            wifi_keep_connected(wlan)
+            wait_ms = min(POLL_MS, wifi.poll())
+            if wifi.counters["radio_restarts"] != restarts:
+                # A radio restart since the session began: its connection is gone. (A client
+                # that is unreachable otherwise ends through the transport's keepalive probes.)
+                print("WiFi radio restarted: ending the session")
+                return openlibcli.CLI_OK
             # Wait for input (timers still run in between). Not before the banner and the
             # first prompt, which are shown at once.
             if session.cli_get_session_state() == openlibcli.SESSION_RUN:
-                transport.wait(POLL_MS)
+                transport.wait(wait_ms)
             rc = session.cli_session_engine()
             if rc != openlibcli.CLI_OK:
                 return rc
@@ -329,7 +353,7 @@ def serve(client, session_num, listener, waiting, wlan):
 
 
 def main():
-    wlan = wifi_connect()
+    wifi = wifi_start()
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -344,13 +368,12 @@ def main():
         # One session at a time; when it ends the next client is accepted. The listening
         # socket is bound to any address, so it keeps working across a rejoin.
         while True:
-            wifi_keep_connected(wlan)
-            if not ready(waiting, POLL_MS):
+            if not ready(waiting, min(POLL_MS, wifi.poll())):
                 continue
             client, _ = listener.accept()
             session_num += 1
             print("Client connected (session %d)" % session_num)
-            rc = serve(client, session_num, listener, waiting, wlan)
+            rc = serve(client, session_num, listener, waiting, wifi)
             print("Session %d ended (rc=%d)" % (session_num, rc))
     finally:
         waiting.unregister(listener)
