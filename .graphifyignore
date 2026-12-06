@@ -40,3 +40,6 @@ Thumbs.db
 tests/
 graphify-out
 .opencode
+
+# ST's HAL and CMSIS sources of the STM32 demo (vendor code, not this project's)
+examples-embedded/STM32/serial/Drivers/

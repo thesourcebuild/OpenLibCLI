@@ -391,7 +391,9 @@ static void cli_wipe_input(cli_struct_t *cli);
 static bool cli_keyword_valid(const char *s);
 static bool cli_quote_open(const char *s, cli_len_t len);
 static inline char *cli_skip_spaces(char *p);
+#if CLI_ENABLE_PIPE_FILTER
 static inline char *cli_skip_non_spaces(char *p);
+#endif
 
 /* Navigation (mode / submenu context) --------------------------------------------------*/
 
@@ -2796,6 +2798,7 @@ static inline char *cli_skip_spaces(char *p) {
   return p;
 }
 
+#if CLI_ENABLE_PIPE_FILTER
 /**
  * @brief Skip non-whitespace characters (the inverse of @c cli_skip_spaces).
  *
@@ -2812,6 +2815,7 @@ static inline char *cli_skip_non_spaces(char *p) {
   }
   return p;
 }
+#endif
 
 /* Raw I/O Primitives -------------------------------------------------------------------*/
 

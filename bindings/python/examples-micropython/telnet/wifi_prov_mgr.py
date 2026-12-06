@@ -1,6 +1,6 @@
 """
-WiFi connection manager for MicroPython: the twin of common/wifi_prov_mgr in
-OpenLibCLI-Embedded-Demos (the C version the Pico W, ESP32 and Arduino demos use).
+WiFi connection manager for MicroPython: the twin of examples-embedded/common/wifi_prov_mgr
+(the C version the Pico W, ESP32 and Arduino demos use).
 
 One state machine owns the station's connection: it joins, backs off with jitter after a
 failure, waits for the driver's own recovery, and restarts the radio after repeated failures

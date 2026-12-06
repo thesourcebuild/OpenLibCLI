@@ -80,7 +80,7 @@ A command-line interface library written in **pure C99** with **100 % static mem
 | Use Case | Description | Transport | Example |
 |---|---|---|---|
 | **Host server (Windows/Linux/macOS)** | Telnet, TCP, serial, pipe, or UNIX socket CLI for remote shell access, runtime config, network device management, IPC, and test automation | Telnet / TCP / Serial / Pipe / UNIX socket | `examples/win_linux/` — telnet, tcp, serial, pipe; `examples/linux/unix_socket/` |
-| **Embedded / RTOS shell** | UART or Telnet CLI on MCUs using bare-metal or RTOS (FreeRTOS, Zephyr e.t.c)  for remote shell access, runtime config, diagnostics, monitoring, and control | Serial (UART) / Telnet | `OpenLibCLI-Embedded-Demos/` |
+| **Embedded / RTOS shell** | UART or Telnet CLI on MCUs using bare-metal or RTOS (FreeRTOS, Zephyr e.t.c)  for remote shell access, runtime config, diagnostics, monitoring, and control | Serial (UART) / Telnet | `examples-embedded/` — STM32, ESP32, RPi Pico, Arduino |
 
 ---
 
@@ -180,12 +180,12 @@ OpenLibCLI/
 |   └── utils/             
 ├── bindings/
 │   └── python/             Python bindings (ctypes) and MicroPython module
-├── Docs/
+├── docs/
 ├── examples/
 │   ├── win_linux/          Windows + Linux demo servers
 │   ├── linux/              Linux-only demo servers
 │   ├── shared/             Shared demo config and commands
-├── examples-embedded/      Embedded helper sources
+├── examples-embedded/      Embedded demos: STM32, ESP32, RPi Pico, Arduino
 ├── cmake/
 ├── meson/
 ├── Makefile                GNU Make  (GCC / MinGW / Clang)
@@ -222,11 +222,13 @@ Listens on TCP port **2323** by default, accepts one client at a time, and serve
 
 See the [`examples-embedded/`](examples-embedded) directory for microcontrollers demos:
 
-- **STM32-NUCLEO-F103RB** — [`OpenLibCLI-Embedded-Demos/STM32/serial/`](https://github.com/thesourcebuild/OpenLibCLI-Embedded-Demos/tree/master/STM32/serial/) — STM32CubeIDE\Keil\IAR EW ARM project with USART2 transport
-- **Arduino** — [`OpenLibCLI-Embedded-Demos/Arduino/`](https://github.com/thesourcebuild/OpenLibCLI-Embedded-Demos/tree/master/Arduino/) — Arduino IDE ready sketch.
+- **STM32-NUCLEO-F103RB** — [`examples-embedded/STM32/serial/`](examples-embedded/STM32/serial/) — STM32CubeIDE\Keil\IAR EW ARM project with USART2 transport
+- **ESP32** — [`examples-embedded/ESP32/`](examples-embedded/ESP32/) — ESP-IDF projects: serial (UART, USB-Serial/JTAG) and Telnet (WiFi)
+- **RPi Pico** — [`examples-embedded/RPi_Pico/`](examples-embedded/RPi_Pico/) — Pico SDK projects: serial (USB CDC) and Telnet (Pico W, Pico 2 W)
+- **Arduino** — [`examples-embedded/Arduino/`](examples-embedded/Arduino/) — Arduino IDE ready sketch.
 
   ```
-  OpenLibCLI-Embedded-Demos/Arduino/OpenLibCLI/
+  examples-embedded/Arduino/OpenLibCLI/
   ├── examples/
   │   ├── serial/
   │   └── telnet/
@@ -269,7 +271,7 @@ for MicroPython.
 
 ## Building
 
-See [`Docs/How_to_build.md`](Docs/How_to_build.md) for the full build guide covering all toolchains, compile-time tuning, and output layouts.
+See [`docs/How_to_build.md`](docs/How_to_build.md) for the full build guide covering all toolchains, compile-time tuning, and output layouts.
 
 ### Windows — automatic (recommended)
 
@@ -799,7 +801,7 @@ No special setup needed. GCC and Clang both work out of the box.
 
 Contributions of all sizes are warmly welcome!. Please feel free to:
 
-- Report issues using [the issue guide](Docs/Create_a_Issue.md)
+- Report issues using [the issue guide](docs/create_a_issue.md)
 - Submit pull requests
 - Improve documentation
 - Suggest new features

@@ -1,7 +1,7 @@
 """Tests for the MicroPython WiFi connection manager
 (examples-micropython/telnet/wifi_prov_mgr.py).
 
-Every row of SCENARIOS.md in common/wifi_prov_mgr of the OpenLibCLI-Embedded-Demos repository
+Every row of SCENARIOS.md in the repository's examples-embedded/common/wifi_prov_mgr
 is a test here named by its ID, the same as in that folder's tests/test_wifi_prov_mgr.c: a
 scenario that changes goes into both. The manager runs on a fake clock that wraps at 2^30 ms
 (the ticks period of rp2 and ESP32) and a fake link; the link classes run against fake WLANs.

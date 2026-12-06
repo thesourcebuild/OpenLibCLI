@@ -12,7 +12,7 @@ Use GitHub Issues to report bugs, request features, or point out documentation p
 ## Before You Open an Issue
 
 - Search existing issues first.
-- Check the latest `README.md` and `Docs/` files.
+- Check the latest `README.md` and `docs/` files.
 - Try to reproduce the problem with the smallest possible example.
 
 ## What to Include

@@ -1,0 +1,82 @@
+# RPi Pico Telnet Demo
+
+This directory contains the Raspberry Pi Pico W / Pico 2 W telnet demo for OpenLibCLI.
+
+## Table of Contents
+
+- [Target](#target)
+- [Development Environment](#development-environment)
+- [Usage](#usage)
+- [Notes](#notes)
+
+## Target
+
+- Board: Raspberry Pi Pico W / Pico 2 W with RAM=264KB, ROM(Flash)=2MB
+- Transport: Telnet over WiFi (lwIP raw TCP API)
+
+## Development Environment
+
+- SDK: Raspberry Pi Pico SDK 2.3.0
+- Toolchain: ARM GCC 15.2 Rel1
+- IDE: VS Code with Raspberry Pi Pico extension
+- Flashing: picotool 2.3.0 (UF2 / `picotool load`)
+
+## Usage
+
+The board is set to `pico_w` in `CMakeLists.txt`. For Pico 2 W, change to `pico2_w`.
+
+Copy `wifi_credentials.example.h` to `wifi_credentials.h` and set your WiFi SSID and password
+there. git ignores `wifi_credentials.h`, so your network never reaches a commit; without it the
+build stops with an `#error` saying so.
+
+```c
+#define CLI_WIFI_SSID     "your-ssid"
+#define CLI_WIFI_PASSWORD "your-password"
+```
+
+Configure and build:
+
+```
+mkdir build && cd build
+cmake .. -G "NMake Makefiles"
+nmake
+```
+
+Flash (hold BOOTSEL or use picotool):
+
+```
+picotool load build\OpenLibCLI.uf2 -fx
+```
+
+Open a serial monitor (115200 baud) to see the assigned IP address, then connect via telnet:
+
+```
+telnet 192.168.100.24 2323
+```
+
+The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically.
+
+### WiFi
+
+The connection is kept by [`common/wifi_prov_mgr`](../../common/wifi_prov_mgr) and its Pico
+SDK port. The serial monitor shows each of its events, for example
+`WIFI FAILED reason=AUTH_FAILED code=-3 retry_ms=1430`:
+
+- a failed join is retried after 1, 2, 4, 8, 16, then 30 s (each ±50 %);
+- a short interruption is handled by the chip's own rejoin, and the Telnet session stays;
+- after five failures that a restart can help with (timeouts, a driver error), the radio
+  chip is power-cycled. That ends an open Telnet session; the LED, which is on the chip,
+  is set again. A wrong password or a missing access point never restarts anything.
+
+`show wifi` prints the state and how long it has been in it, the SSID, address and signal
+strength, the last failure with a hint (check the password, or the access point), the join
+counters, disconnects and radio restarts, and the time to the next retry. The password is
+never printed.
+
+Set `CLI_WIFI_DIAG=1` (`target_compile_definitions(OpenLibCLI PRIVATE CLI_WIFI_DIAG=1)`) to
+also log every WiFi event while not joined, and the access point's channel, signal and
+security once joined.
+
+## Notes
+
+The project uses the lwIP **raw TCP callback API** (not BSD sockets) because the Pico SDK's `pico_lwip_nosys` is compiled with `NO_SYS=1`, which is incompatible with the socket/sequential API. The `tcp_recv` callback only queues the received data; the main loop decodes the telnet IAC sequences (ECHO, SGA, NAWS, LINEMODE) and acknowledges the data as the CLI consumes it. The server serves one client at a time: it keeps listening and refuses a second client while a session runs. `exit` / `quit` and 60 s of inactivity restart the login on the same connection.

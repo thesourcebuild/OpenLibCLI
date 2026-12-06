@@ -118,7 +118,7 @@ One client at a time: a client that connects while a session runs is turned away
 that goes silent is probed, so a dead connection ends its session.
 
 The WiFi connection is `wifi_prov_mgr.py`'s, the MicroPython twin of the C manager the
-embedded demos use (`common/wifi_prov_mgr` in OpenLibCLI-Embedded-Demos, whose README
+embedded demos use ([`examples-embedded/common/wifi_prov_mgr`](../../../examples-embedded/common/wifi_prov_mgr), whose README
 describes the states and the transition table). It joins, and after a failure retries with
 a growing delay (1 s, doubling up to 30 s, each ±50 %). After five failures a radio restart
 can help with (a timeout, a refused association), it restarts the radio, which ends the

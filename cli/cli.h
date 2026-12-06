@@ -411,7 +411,8 @@ typedef struct {
  * @param[in] argc  Number of tokens (@p argv[0] is the leaf command word).
  * @param[in] argv  NULL-terminated token array.
  *
- * @return @c CLI_OK on success, @c CLI_ERR on failure.
+ * @return @c CLI_OK on success, @c CLI_ERR on failure, or @c CLI_ERR_QUIT to end the
+ *         session (no prompt follows; @c cli_session_engine() then returns @c CLI_ERR_QUIT).
  */
 typedef int8_t (*cli_cmd_handler_fn)(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
                                      const char *argv[]);
@@ -430,7 +431,7 @@ typedef int8_t (*cli_cmd_handler_fn)(cli_struct_t *cli, const char *cmd, cli_arg
  * @param[in] argv     As for @c cli_cmd_handler_fn.
  * @param[in] context  The @p context given to @c cli_add_command_ctx() for this command.
  *
- * @return @c CLI_OK on success, @c CLI_ERR on failure.
+ * @return As for @c cli_cmd_handler_fn.
  */
 typedef int8_t (*cli_cmd_ctx_handler_fn)(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
                                          const char *argv[], void *context);
