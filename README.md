@@ -220,7 +220,10 @@ Listens on TCP port **2323** by default, accepts one client at a time, and serve
 
 ### 3 — Embedded (STM32 / ESP32 / RPI PICO / AVR / ARDUINO)
 
-See the [`examples-embedded/`](examples-embedded) directory for microcontrollers demos:
+See the [`examples-embedded/`](examples-embedded) directory for microcontrollers demos. The
+Telnet demos use the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) library,
+a git submodule: clone with `git clone --recurse-submodules`, or run
+`git submodule update --init` in an existing clone.
 
 - **STM32-NUCLEO-F103RB** — [`examples-embedded/STM32/serial/`](examples-embedded/STM32/serial/) — STM32CubeIDE\Keil\IAR EW ARM project with USART2 transport
 - **ESP32** — [`examples-embedded/ESP32/`](examples-embedded/ESP32/) — ESP-IDF projects: serial (UART, USB-Serial/JTAG) and Telnet (WiFi)

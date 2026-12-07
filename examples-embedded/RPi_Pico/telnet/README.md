@@ -58,8 +58,9 @@ The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically.
 
 ### WiFi
 
-The connection is kept by [`libs/wifi_prov_mgr`](../../libs/wifi_prov_mgr) and its Pico
-SDK port. The serial monitor shows each of its events, for example
+The connection is kept by [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr)
+(the git submodule `libs/wifi_conn_mgr`: clone with `--recurse-submodules`, or run
+`git submodule update --init`) and its Pico SDK port. The serial monitor shows each of its events, for example
 `WIFI FAILED reason=AUTH_FAILED code=-3 retry_ms=1430`:
 
 - a failed join is retried after 1, 2, 4, 8, 16, then 30 s (each ±50 %);

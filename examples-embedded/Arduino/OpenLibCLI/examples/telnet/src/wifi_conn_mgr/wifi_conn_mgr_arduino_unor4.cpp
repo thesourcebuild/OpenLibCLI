@@ -1,7 +1,7 @@
 /**
- * @file wifi_prov_mgr_arduino_unor4.cpp
- * @brief wifi_prov_mgr port for the Arduino UNO R4 WiFi (WiFiS3; see
- *        wifi_prov_mgr_arduino.h).
+ * @file wifi_conn_mgr_arduino_unor4.cpp
+ * @brief wifi_conn_mgr port for the Arduino UNO R4 WiFi (WiFiS3; see
+ *        wifi_conn_mgr_arduino.h).
  *
  * Every WiFiS3 call is a serial exchange with the board's ESP32-S3 module, which runs
  * Arduino's bridge firmware. Its status is a value cached by the firmware's own event
@@ -17,18 +17,18 @@
 #include <Arduino.h>
 #include <WiFiS3.h>
 #include <Modem.h>
-#include "wifi_prov_mgr_map.h"
-#include "wifi_prov_mgr_arduino.h"
+#include "wifi_conn_mgr_map.h"
+#include "wifi_conn_mgr_arduino.h"
 
-/* wifi_prov_mgr_map.c uses these numbers: a library that renumbers fails the build here. */
-static_assert(WL_IDLE_STATUS == WIFI_PROV_MGR_WL_IDLE_STATUS, "WiFiS3 statuses changed");
-static_assert(WL_NO_SSID_AVAIL == WIFI_PROV_MGR_WL_NO_SSID_AVAIL, "WiFiS3 statuses changed");
-static_assert(WL_SCAN_COMPLETED == WIFI_PROV_MGR_WL_SCAN_COMPLETED, "WiFiS3 statuses changed");
-static_assert(WL_CONNECTED == WIFI_PROV_MGR_WL_CONNECTED, "WiFiS3 statuses changed");
-static_assert(WL_CONNECT_FAILED == WIFI_PROV_MGR_WL_CONNECT_FAILED, "WiFiS3 statuses changed");
-static_assert(WL_CONNECTION_LOST == WIFI_PROV_MGR_WL_CONNECTION_LOST, "WiFiS3 statuses changed");
-static_assert(WL_DISCONNECTED == WIFI_PROV_MGR_WL_DISCONNECTED, "WiFiS3 statuses changed");
-static_assert(WL_NO_MODULE == WIFI_PROV_MGR_WL_NO_MODULE, "WiFiS3 statuses changed");
+/* wifi_conn_mgr_map.c uses these numbers: a library that renumbers fails the build here. */
+static_assert(WL_IDLE_STATUS == WIFI_CONN_MGR_WL_IDLE_STATUS, "WiFiS3 statuses changed");
+static_assert(WL_NO_SSID_AVAIL == WIFI_CONN_MGR_WL_NO_SSID_AVAIL, "WiFiS3 statuses changed");
+static_assert(WL_SCAN_COMPLETED == WIFI_CONN_MGR_WL_SCAN_COMPLETED, "WiFiS3 statuses changed");
+static_assert(WL_CONNECTED == WIFI_CONN_MGR_WL_CONNECTED, "WiFiS3 statuses changed");
+static_assert(WL_CONNECT_FAILED == WIFI_CONN_MGR_WL_CONNECT_FAILED, "WiFiS3 statuses changed");
+static_assert(WL_CONNECTION_LOST == WIFI_CONN_MGR_WL_CONNECTION_LOST, "WiFiS3 statuses changed");
+static_assert(WL_DISCONNECTED == WIFI_CONN_MGR_WL_DISCONNECTED, "WiFiS3 statuses changed");
+static_assert(WL_NO_MODULE == WIFI_CONN_MGR_WL_NO_MODULE, "WiFiS3 statuses changed");
 
 /* Turn off the module's own reconnect (its Arduino-ESP32 core's auto-reconnect, on by
  * default), so the manager is the only owner. The firmware's +RECONNECT command calls
@@ -76,15 +76,15 @@ static bool unor4_has_address(void)
 /* A status read the module doesn't answer returns 0, the same as idle (WiFi.cpp:558-567).
  * The address (+IPSTA, the module's WiFi.localIP(), read live) costs two more exchanges,
  * so it is read only while the status is 3. */
-static void unor4_link_status(void *ctx, wifi_prov_mgr_link_status_t *out)
+static void unor4_link_status(void *ctx, wifi_conn_mgr_link_status_t *out)
 {
   int32_t status = (int32_t)WiFi.status();
 
   (void)ctx;
-  wifi_prov_mgr_wl_link(status, (status == WL_CONNECTED) ? unor4_has_address() : false, out);
+  wifi_conn_mgr_wl_link(status, (status == WL_CONNECTED) ? unor4_has_address() : false, out);
 }
 
-/* +SOFTRESETWIFI: the module stops and deletes every socket (the sketch's Telnet server
+/* +SOFTRESETWIFI: the module stops and deletes every socket (a server the sketch began
  * included) and disconnects. It powers nothing off, but it is the closest safe restart:
  * +RESET would restart the ESP32-S3, which also bridges the board's USB serial. */
 static void unor4_radio_restart(void *ctx)
@@ -107,7 +107,7 @@ static uint32_t unor4_rand32(void *ctx)
   return ((uint32_t)random(0x10000L) << 16) | (uint32_t)random(0x10000L);
 }
 
-static void unor4_info(void *ctx, wifi_prov_mgr_info_t *out)
+static void unor4_info(void *ctx, wifi_conn_mgr_info_t *out)
 {
   IPAddress ip = WiFi.localIP();
 
@@ -124,7 +124,7 @@ static void unor4_info(void *ctx, wifi_prov_mgr_info_t *out)
   }
 }
 
-bool wifi_prov_mgr_arduino_port(wifi_prov_mgr_port_t *port)
+bool wifi_conn_mgr_arduino_port(wifi_conn_mgr_port_t *port)
 {
   bool ok = false;
 

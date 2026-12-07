@@ -1,0 +1,3 @@
+[submodule "examples-embedded/libs/wifi_conn_mgr"]
+	path = examples-embedded/libs/wifi_conn_mgr
+	url = https://github.com/thesourcebuild/wifi_conn_mgr.git

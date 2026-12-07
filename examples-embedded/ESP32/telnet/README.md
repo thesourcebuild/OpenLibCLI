@@ -48,9 +48,10 @@ The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically.
 
 ### WiFi
 
-The connection is kept by [`libs/wifi_prov_mgr`](../../libs/wifi_prov_mgr), whose
-ESP-IDF component (`ports/esp_idf/wifi_prov_mgr`) this project adds through
-`EXTRA_COMPONENT_DIRS`, running in its own task. The serial output shows each of its
+The connection is kept by [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr)
+(the git submodule `libs/wifi_conn_mgr`: clone with `--recurse-submodules`, or run
+`git submodule update --init`), whose ESP-IDF component (`ports/esp_idf/wifi_conn_mgr`)
+this project adds through `EXTRA_COMPONENT_DIRS`, running in its own task. The serial output shows each of its
 events, for example `WIFI FAILED reason=AUTH_FAILED code=202 retry_ms=1430`:
 
 - a failed join is retried after 1, 2, 4, 8, 16, then 30 s (each ±50 %); the Telnet server

@@ -13,7 +13,7 @@
 
 #if defined(ARDUINO)
 
-/* The boards with a wifi_prov_mgr port: the Arduino ESP32 core 3.0 or later, arduino-pico on
+/* The boards with a wifi_conn_mgr port: the Arduino ESP32 core 3.0 or later, arduino-pico on
  * the Pico W / Pico 2 W, and the UNO R4 WiFi. */
 #if !(defined(ARDUINO_ARCH_ESP32) || (defined(ARDUINO_ARCH_RP2040) && !defined(ARDUINO_ARCH_MBED)) || \
       defined(ARDUINO_UNOWIFIR4))
@@ -52,10 +52,10 @@
 
 #include "cli_transport_telnet.hpp"
 
-/* The WiFi connection manager (a copy of libs/wifi_prov_mgr, made by create-pkg.ps1). */
-#include "src/wifi_prov_mgr/wifi_prov_mgr.h"
-#include "src/wifi_prov_mgr/wifi_prov_mgr_cli.h"
-#include "src/wifi_prov_mgr/wifi_prov_mgr_arduino.h"
+/* The WiFi connection manager (a copy of libs/wifi_conn_mgr, made by create-pkg.ps1). */
+#include "src/wifi_conn_mgr/wifi_conn_mgr.h"
+#include "src/wifi_conn_mgr/wifi_conn_mgr_cli.h"
+#include "src/wifi_conn_mgr/wifi_conn_mgr_arduino.h"
 
 /*=======================================================================================
  * Private Defines
@@ -198,7 +198,7 @@ static bool s_server_tried = false;      /* begin() called at least once */
 static uint32_t s_server_try_ms = 0;     /* millis() at the latest begin() */
 
 /* The WiFi connection, owned by the manager: joins, backoff, recovery and radio restarts. */
-static wifi_prov_mgr_t s_wifi;
+static wifi_conn_mgr_t s_wifi;
 static uint32_t s_session_restarts = 0; /* the radio-restart count when the session began */
 static bool s_led_on = false;           /* the state the led command left the LED in */
 
@@ -220,7 +220,7 @@ static uint32_t s_last_stats_ms = 0;
  * Private Function Prototypes
  *=======================================================================================*/
 static uint32_t wifi_radio_restarts(void);
-static void wifi_event(void *user, const wifi_prov_mgr_event_t *event);
+static void wifi_event(void *user, const wifi_conn_mgr_event_t *event);
 static void telnet_server_service(void);
 
 static int8_t cmd_show_version(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
@@ -265,20 +265,20 @@ void setup(void) {
   Serial.println();
   Serial.println("OpenLibCLI Arduino Telnet demo");
 
-  wifi_prov_mgr_port_t port;
-  wifi_prov_mgr_config_t config;
+  wifi_conn_mgr_port_t port;
+  wifi_conn_mgr_config_t config;
 
-  wifi_prov_mgr_config_defaults(&config);
+  wifi_conn_mgr_config_defaults(&config);
 #if defined(ARDUINO_UNOWIFIR4)
   /* Every status read is a serial round trip to the WiFi module. */
   config.poll_period_ms = 250U;
 #endif
   /* The port first: it sets the core up (and, on ESP32, sees the first STA_START). */
-  if (!wifi_prov_mgr_arduino_port(&port) ||
-      !wifi_prov_mgr_init(&s_wifi, &port, &config, CLI_WIFI_SSID, CLI_WIFI_PASSWORD)) {
+  if (!wifi_conn_mgr_arduino_port(&port) ||
+      !wifi_conn_mgr_init(&s_wifi, &port, &config, CLI_WIFI_SSID, CLI_WIFI_PASSWORD)) {
     Serial.println("WiFi manager could not start.");
   } else {
-    wifi_prov_mgr_set_event_cb(&s_wifi, wifi_event, NULL);
+    wifi_conn_mgr_set_event_cb(&s_wifi, wifi_event, NULL);
 #if !defined(ARDUINO_UNOWIFIR4)
     /* The boot bring-up (WiFiS3 has no mode(): its begin() selects station mode). */
     WiFi.mode(WIFI_STA);
@@ -286,7 +286,7 @@ void setup(void) {
     Serial.print("Connecting to ");
     Serial.print(CLI_WIFI_SSID);
     Serial.println(" ...");
-    wifi_prov_mgr_start(&s_wifi); /* the server starts once it is connected */
+    wifi_conn_mgr_start(&s_wifi); /* the server starts once it is connected */
   }
 }
 
@@ -294,7 +294,7 @@ void loop(void) {
   WiFiClient incoming;
 
   /* Limits its own rate: on most passes it only reads the clock. */
-  (void)wifi_prov_mgr_poll(&s_wifi);
+  (void)wifi_conn_mgr_poll(&s_wifi);
 
   /* Until WiFi connects the server is not started: there is nothing to accept. */
   telnet_server_service();
@@ -359,9 +359,9 @@ void loop(void) {
 
 /* The manager's radio-restart count. */
 static uint32_t wifi_radio_restarts(void) {
-  wifi_prov_mgr_status_t status;
+  wifi_conn_mgr_status_t status;
 
-  wifi_prov_mgr_get_status(&s_wifi, &status);
+  wifi_conn_mgr_get_status(&s_wifi, &status);
 
   return status.counters.radio_restarts;
 }
@@ -373,7 +373,7 @@ static uint32_t wifi_radio_restarts(void) {
 static void telnet_server_service(void) {
   uint32_t now = (uint32_t)millis();
 
-  if (!static_cast<bool>(s_telnet_server) && wifi_prov_mgr_is_connected(&s_wifi) &&
+  if (!static_cast<bool>(s_telnet_server) && wifi_conn_mgr_is_connected(&s_wifi) &&
       (!s_server_tried || ((uint32_t)(now - s_server_try_ms) >= CLI_TELNET_SERVER_RETRY_MS))) {
     s_server_tried = true;
     s_server_try_ms = now;
@@ -388,16 +388,16 @@ static void telnet_server_service(void) {
 }
 
 /* The manager's events: the log line, the address once connected, and what a radio restart
- * undoes. Runs inside wifi_prov_mgr_poll(), in loop(). */
-static void wifi_event(void *user, const wifi_prov_mgr_event_t *event) {
+ * undoes. Runs inside wifi_conn_mgr_poll(), in loop(). */
+static void wifi_event(void *user, const wifi_conn_mgr_event_t *event) {
   (void)user;
   Serial.print("WIFI ");
-  Serial.print(wifi_prov_mgr_event_name(event->id));
-  if (event->reason != WIFI_PROV_MGR_REASON_NONE) {
+  Serial.print(wifi_conn_mgr_event_name(event->id));
+  if (event->reason != WIFI_CONN_MGR_REASON_NONE) {
     Serial.print(" reason=");
-    Serial.print(wifi_prov_mgr_reason_name(event->reason));
+    Serial.print(wifi_conn_mgr_reason_name(event->reason));
   }
-  if (event->id == WIFI_PROV_MGR_EVENT_FAILED) {
+  if (event->id == WIFI_CONN_MGR_EVENT_FAILED) {
     Serial.print(" code=");
     Serial.print((long)event->raw);
     Serial.print(" retry_ms=");
@@ -406,11 +406,11 @@ static void wifi_event(void *user, const wifi_prov_mgr_event_t *event) {
   Serial.println();
 
   switch (event->id) {
-    case WIFI_PROV_MGR_EVENT_CONNECTED:
+    case WIFI_CONN_MGR_EVENT_CONNECTED:
       Serial.print("WiFi connected. IP: ");
       Serial.println(WiFi.localIP());
       break;
-    case WIFI_PROV_MGR_EVENT_RADIO_RESTARTED:
+    case WIFI_CONN_MGR_EVENT_RADIO_RESTARTED:
 #if defined(ARDUINO_UNOWIFIR4)
       /* +SOFTRESETWIFI deleted the server on the module, and begin() does nothing while the
        * library still holds its old socket: end() lets it go, so loop() begins the server
@@ -583,7 +583,7 @@ static void cli_register_commands(cli_struct_t *cli) {
                                                   CLI_MODE_ANY, "Show info");
   cli_register_command(cli, h_show, "version", cmd_show_version, CLI_PRIV_USER, CLI_MODE_ANY,
                        "Version");
-  (void)wifi_prov_mgr_cli_register(cli, h_show, &s_wifi);
+  (void)wifi_conn_mgr_cli_register(cli, h_show, &s_wifi);
 
   cli_register_command(cli, CLI_CMD_ROOT, "led", cmd_led, CLI_PRIV_USER, CLI_MODE_ANY,
                        "Set LED state (on/off)");

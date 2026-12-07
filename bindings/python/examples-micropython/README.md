@@ -6,7 +6,7 @@ folder's files to the board.
 | Folder | Files | Connect with |
 |--------|-------|--------------|
 | [`serial/`](serial) | `openlibcli_serial.py`, `cli_transport_serial.py` | The board's USB serial port (the REPL's): mpremote's terminal, PuTTY, Tera Term, ... at 115200 baud |
-| [`telnet/`](telnet) | `openlibcli_telnet.py`, `cli_transport_telnet.py`, `wifi_prov_mgr.py` | `telnet <board address> 2323`, for a Pico W, Pico 2 W or ESP32 board |
+| [`telnet/`](telnet) | `openlibcli_telnet.py`, `cli_transport_telnet.py`, and `wifi_conn_mgr.py` from the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) submodule | `telnet <board address> 2323`, for a Pico W, Pico 2 W or ESP32 board |
 
 The commands below use [mpremote](https://docs.micropython.org/en/latest/reference/mpremote.html)
 (`pip install mpremote`) and are run from `bindings/python`. With one board plugged in,
@@ -101,10 +101,12 @@ The CLI now runs on the REPL's serial port: type at its `Username:` prompt, not 
 ## 3. Telnet example (WiFi boards)
 
 1. Set `WIFI_SSID` and `WIFI_PASSWORD` in `telnet/openlibcli_telnet.py`. Do not commit them.
-2. Copy the transport and the WiFi manager, and run the example:
+2. Copy the transport and the WiFi manager, and run the example. The manager comes from
+   the git submodule `examples-embedded/libs/wifi_conn_mgr` (clone with
+   `--recurse-submodules`, or run `git submodule update --init`):
 
    ```bash
-   mpremote cp examples-micropython/telnet/cli_transport_telnet.py examples-micropython/telnet/wifi_prov_mgr.py :
+   mpremote cp examples-micropython/telnet/cli_transport_telnet.py ../../examples-embedded/libs/wifi_conn_mgr/micropython/wifi_conn_mgr.py :
    mpremote run examples-micropython/telnet/openlibcli_telnet.py
    ```
 
@@ -117,9 +119,9 @@ The CLI now runs on the REPL's serial port: type at its `Username:` prompt, not 
 One client at a time: a client that connects while a session runs is turned away. A client
 that goes silent is probed, so a dead connection ends its session.
 
-The WiFi connection is `wifi_prov_mgr.py`'s, the MicroPython twin of the C manager the
-embedded demos use ([`examples-embedded/libs/wifi_prov_mgr`](../../../examples-embedded/libs/wifi_prov_mgr), whose README
-describes the states and the transition table). It joins, and after a failure retries with
+The WiFi connection is `wifi_conn_mgr.py`'s, the MicroPython twin of the C manager the
+embedded demos use, both in the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr)
+library (whose README describes the states and the transition table). It joins, and after a failure retries with
 a growing delay (1 s, doubling up to 30 s, each ±50 %). After five failures a radio restart
 can help with (a timeout, a refused association), it restarts the radio, which ends the
 Telnet session. It never resets the board. `show wifi` shows the state, the address, the

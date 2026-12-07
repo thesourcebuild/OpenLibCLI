@@ -53,8 +53,10 @@ pico_sdk_init()
 # The OpenLibCLI engine, from the repository's cli/ (its full configuration, config/cli_config.h).
 set(OPENLIBCLI_DIR ${CMAKE_CURRENT_LIST_DIR}/../../../cli)
 
-# The WiFi connection manager shared by the demos (libs/wifi_prov_mgr) and its Pico SDK port.
-set(WIFI_PROV_MGR_DIR ${CMAKE_CURRENT_LIST_DIR}/../../libs/wifi_prov_mgr)
+# The WiFi connection manager (libs/wifi_conn_mgr, a git submodule): its Pico SDK library
+# wifi_conn_mgr_pico_w. `show wifi` for the CLI comes from libs/wifi_conn_mgr_cli.
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../libs/wifi_conn_mgr/ports/pico_w wifi_conn_mgr)
+set(WIFI_CONN_MGR_CLI_DIR ${CMAKE_CURRENT_LIST_DIR}/../../libs/wifi_conn_mgr_cli)
 
 # Add executable. Default name is the project name, version 0.1
 
@@ -64,10 +66,7 @@ add_executable(OpenLibCLI
         cli_transport_telnet.c
         ${OPENLIBCLI_DIR}/cli.c
         ${OPENLIBCLI_DIR}/utils/cli_args_parse.c
-        ${WIFI_PROV_MGR_DIR}/wifi_prov_mgr.c
-        ${WIFI_PROV_MGR_DIR}/wifi_prov_mgr_map.c
-        ${WIFI_PROV_MGR_DIR}/wifi_prov_mgr_cli.c
-        ${WIFI_PROV_MGR_DIR}/ports/pico_w/wifi_prov_mgr_pico_w.c
+        ${WIFI_CONN_MGR_CLI_DIR}/wifi_conn_mgr_cli.c
         )
 
 target_include_directories(OpenLibCLI PRIVATE
@@ -75,14 +74,13 @@ target_include_directories(OpenLibCLI PRIVATE
         ${OPENLIBCLI_DIR}
         ${OPENLIBCLI_DIR}/config
         ${OPENLIBCLI_DIR}/utils
-        ${WIFI_PROV_MGR_DIR}
-        ${WIFI_PROV_MGR_DIR}/ports/pico_w
+        ${WIFI_CONN_MGR_CLI_DIR}
         )
 
 target_link_libraries(OpenLibCLI
         pico_stdlib
         pico_cyw43_arch_lwip_threadsafe_background
-        pico_rand
+        wifi_conn_mgr_pico_w
         hardware_watchdog
         )
 

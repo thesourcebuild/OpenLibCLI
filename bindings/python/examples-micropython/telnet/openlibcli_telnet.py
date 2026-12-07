@@ -2,11 +2,13 @@
 OpenLibCLI Telnet server for MicroPython network boards (Pico W, ESP32, ...) and the unix
 port.
 
-Copy cli_transport_telnet.py, wifi_prov_mgr.py and this file to the board, set WIFI_SSID
-and WIFI_PASSWORD below, and run it; then connect with `telnet <board address> 2323`. One
-client at a time: a client that connects while a session runs is turned away.
+Copy cli_transport_telnet.py, wifi_conn_mgr.py (micropython/ in the wifi_conn_mgr library,
+the git submodule examples-embedded/libs/wifi_conn_mgr) and this file to the board, set
+WIFI_SSID and WIFI_PASSWORD below, and run it; then connect with
+`telnet <board address> 2323`. One client at a time: a client that connects while a session
+runs is turned away.
 
-The WiFi connection is wifi_prov_mgr's: it joins, backs off after a failure, waits for the
+The WiFi connection is wifi_conn_mgr's: it joins, backs off after a failure, waits for the
 driver's own recovery, and restarts the radio after repeated failures. `show wifi` shows its
 state, and a radio restart ends the session (its connection is gone).
 """
@@ -15,7 +17,7 @@ import select
 import socket
 
 import openlibcli
-import wifi_prov_mgr
+import wifi_conn_mgr
 from cli_transport_telnet import TelnetTransport
 
 WIFI_SSID = "your-network"
@@ -155,7 +157,7 @@ def demo_register_commands(session, wifi):
     )
 
     def cmd_show_wifi(s, cmd, argc, argv):
-        for line in wifi_prov_mgr.show_wifi_lines(wifi):
+        for line in wifi_conn_mgr.status_lines(wifi):
             s.cli_println(line)
         return openlibcli.CLI_OK
 
@@ -281,20 +283,20 @@ def wifi_start():
     if network is not None and hasattr(network, "WLAN"):
         wlan = network.WLAN(network.STA_IF)
         wlan.active(True)
-    wifi = wifi_prov_mgr.WifiProvMgr(wifi_prov_mgr.link_for(wlan), WIFI_SSID, WIFI_PASSWORD)
+    wifi = wifi_conn_mgr.WifiConnMgr(wifi_conn_mgr.link_for(wlan), WIFI_SSID, WIFI_PASSWORD)
 
     def wifi_event(event):
         """The manager's events: the log line, and what the demo does on them."""
-        line = "WIFI " + wifi_prov_mgr.EVENT_NAMES[event.id]
-        if event.reason != wifi_prov_mgr.NONE:
-            line += " reason=" + wifi_prov_mgr.REASON_NAMES[event.reason]
-        if event.id == wifi_prov_mgr.EVENT_FAILED:
+        line = "WIFI " + wifi_conn_mgr.EVENT_NAMES[event.id]
+        if event.reason != wifi_conn_mgr.NONE:
+            line += " reason=" + wifi_conn_mgr.REASON_NAMES[event.reason]
+        if event.id == wifi_conn_mgr.EVENT_FAILED:
             line += " code=%d retry_ms=%d" % (event.raw, event.retry_ms)
         print(line)
-        if event.id == wifi_prov_mgr.EVENT_CONNECTED:
+        if event.id == wifi_conn_mgr.EVENT_CONNECTED:
             print("WiFi connected: %s (telnet port %d)" % (wifi.info()["ip"] or "host network",
                                                           PORT))
-        elif event.id == wifi_prov_mgr.EVENT_RADIO_RESTARTED and _led is not None:
+        elif event.id == wifi_conn_mgr.EVENT_RADIO_RESTARTED and _led is not None:
             # On the Pico W the LED is on the WiFi chip, which the restart powered off
             _led.value(_led_value)
 

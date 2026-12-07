@@ -28,8 +28,8 @@
 #endif
 #endif
 #include "wifi_credentials.h"
-#include "wifi_prov_mgr.h"
-#include "wifi_prov_mgr_esp_idf.h"
+#include "wifi_conn_mgr.h"
+#include "wifi_conn_mgr_esp_idf.h"
 #include "cli_demo_setup.h"
 
 #define CLI_TELNET_PORT 2323
@@ -44,7 +44,7 @@
 #endif
 
 /* The WiFi connection, owned by the manager: joins, backoff, recovery and radio restarts. */
-static wifi_prov_mgr_t s_wifi;
+static wifi_conn_mgr_t s_wifi;
 
 static void telnet_serve(void);
 static void refuse_waiting_client(int listen_fd);
@@ -52,28 +52,28 @@ static void refuse_waiting_client(int listen_fd);
 /* The manager's radio-restart count. */
 static uint32_t wifi_radio_restarts(void)
 {
-  wifi_prov_mgr_status_t status;
+  wifi_conn_mgr_status_t status;
 
-  wifi_prov_mgr_get_status(&s_wifi, &status);
+  wifi_conn_mgr_get_status(&s_wifi, &status);
 
   return status.counters.radio_restarts;
 }
 
 /* The manager's events: the log line, and the address once connected. Runs in the manager's
- * task (inside wifi_prov_mgr_poll()): printf() only, never the CLI session, which belongs to
+ * task (inside wifi_conn_mgr_poll()): printf() only, never the CLI session, which belongs to
  * app_main's task. The task's stack high-water mark is printed after the two deepest paths
  * (a connect, a radio restart), to size CLI_WIFI_TASK_STACK_BYTES. */
-static void wifi_event(void *user, const wifi_prov_mgr_event_t *event)
+static void wifi_event(void *user, const wifi_conn_mgr_event_t *event)
 {
-  wifi_prov_mgr_info_t info;
+  wifi_conn_mgr_info_t info;
 
   (void)user;
-  printf("WIFI %s", wifi_prov_mgr_event_name(event->id));
-  if (event->reason != WIFI_PROV_MGR_REASON_NONE)
+  printf("WIFI %s", wifi_conn_mgr_event_name(event->id));
+  if (event->reason != WIFI_CONN_MGR_REASON_NONE)
   {
-    printf(" reason=%s", wifi_prov_mgr_reason_name(event->reason));
+    printf(" reason=%s", wifi_conn_mgr_reason_name(event->reason));
   }
-  if (event->id == WIFI_PROV_MGR_EVENT_FAILED)
+  if (event->id == WIFI_CONN_MGR_EVENT_FAILED)
   {
     printf(" code=%ld retry_ms=%lu", (long)event->raw, (unsigned long)event->retry_ms);
   }
@@ -81,15 +81,15 @@ static void wifi_event(void *user, const wifi_prov_mgr_event_t *event)
 
   switch (event->id)
   {
-  case WIFI_PROV_MGR_EVENT_CONNECTED:
-    wifi_prov_mgr_get_info(&s_wifi, &info);
+  case WIFI_CONN_MGR_EVENT_CONNECTED:
+    wifi_conn_mgr_get_info(&s_wifi, &info);
     printf("\r\n\r\nTelnet server listening on %u.%u.%u.%u:%d\r\n\r\n", (unsigned int)info.ip[0],
            (unsigned int)info.ip[1], (unsigned int)info.ip[2], (unsigned int)info.ip[3],
            CLI_TELNET_PORT);
     printf("WiFi task stack: %u bytes never used\r\n",
            (unsigned int)uxTaskGetStackHighWaterMark(NULL));
     break;
-  case WIFI_PROV_MGR_EVENT_RADIO_RESTARTED:
+  case WIFI_CONN_MGR_EVENT_RADIO_RESTARTED:
     printf("WiFi task stack: %u bytes never used\r\n",
            (unsigned int)uxTaskGetStackHighWaterMark(NULL));
     break;
@@ -99,7 +99,7 @@ static void wifi_event(void *user, const wifi_prov_mgr_event_t *event)
   }
 }
 
-/* The manager's own task: sleep the time wifi_prov_mgr_poll() asks for, at least one tick
+/* The manager's own task: sleep the time wifi_conn_mgr_poll() asks for, at least one tick
  * (pdMS_TO_TICKS() of a few ms can be 0, which would spin). */
 static void wifi_task(void *arg)
 {
@@ -108,14 +108,14 @@ static void wifi_task(void *arg)
   (void)arg;
   for (;;)
   {
-    ticks = pdMS_TO_TICKS(wifi_prov_mgr_poll(&s_wifi));
+    ticks = pdMS_TO_TICKS(wifi_conn_mgr_poll(&s_wifi));
     vTaskDelay((ticks == 0U) ? 1U : ticks);
   }
 }
 
 void app_main(void)
 {
-  wifi_prov_mgr_port_t port;
+  wifi_conn_mgr_port_t port;
   bool wifi_running = false;
 
   esp_err_t ret = nvs_flash_init();
@@ -130,30 +130,30 @@ void app_main(void)
   ESP_ERROR_CHECK(esp_event_loop_create_default());
   /* The station netif, created by the port after its own event handler: the port then sees
    * a disconnect before the netif clears the address. */
-  (void)wifi_prov_mgr_esp_idf_create_sta_netif();
+  (void)wifi_conn_mgr_esp_idf_create_sta_netif();
 
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
   /* Right after esp_wifi_init(): the WiFi configuration (the mode included) stays in RAM.
    * It fails if the netif wasn't created. */
-  if (!wifi_prov_mgr_esp_idf_port(&port))
+  if (!wifi_conn_mgr_esp_idf_port(&port))
   {
     printf("WiFi port init failed\r\n");
   }
-  else if (!wifi_prov_mgr_init(&s_wifi, &port, NULL, CLI_WIFI_SSID, CLI_WIFI_PASSWORD))
+  else if (!wifi_conn_mgr_init(&s_wifi, &port, NULL, CLI_WIFI_SSID, CLI_WIFI_PASSWORD))
   {
-    printf("wifi_prov_mgr_init failed\r\n");
+    printf("wifi_conn_mgr_init failed\r\n");
   }
   else
   {
-    wifi_prov_mgr_set_event_cb(&s_wifi, wifi_event, NULL);
+    wifi_conn_mgr_set_event_cb(&s_wifi, wifi_event, NULL);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     /* The boot bring-up; after repeated failures the manager restarts the radio itself. */
     ESP_ERROR_CHECK(esp_wifi_start());
     printf("Connecting to %s ...\r\n", CLI_WIFI_SSID);
-    wifi_prov_mgr_start(&s_wifi);
-    wifi_running = (xTaskCreate(wifi_task, "wifi_prov_mgr", CLI_WIFI_TASK_STACK_BYTES, NULL,
+    wifi_conn_mgr_start(&s_wifi);
+    wifi_running = (xTaskCreate(wifi_task, "wifi_conn_mgr", CLI_WIFI_TASK_STACK_BYTES, NULL,
                                 CLI_WIFI_TASK_PRIORITY, NULL) == pdPASS);
     if (!wifi_running)
     {
