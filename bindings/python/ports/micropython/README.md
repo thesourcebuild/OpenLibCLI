@@ -112,7 +112,7 @@ they wait for input (`select.poll`) instead of spinning.
 | `openlibcli/modopenlibcli.c` | The module: `Session` type and constants |
 | `tests/test_openlibcli.py` | Module tests, run with a MicroPython that has the module |
 | `tests/test_telnet_transport.py` | Tests of the example Telnet transport (a port with sockets: unix) |
-| `tests/test_wifi_prov_mgr.py` | Tests of the example WiFi manager, on a fake clock and fake WLANs (any port): every row of `SCENARIOS.md` in [`examples-embedded/common/wifi_prov_mgr`](../../../../examples-embedded/common/wifi_prov_mgr), which its C tests also run; a scenario that changes goes into both |
+| `tests/test_wifi_prov_mgr.py` | Tests of the example WiFi manager, on a fake clock and fake WLANs (any port): every row of `SCENARIOS.md` in [`examples-embedded/libs/wifi_prov_mgr`](../../../../examples-embedded/libs/wifi_prov_mgr), which its C tests also run; a scenario that changes goes into both |
 
 ### Building
 

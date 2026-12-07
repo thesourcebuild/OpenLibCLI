@@ -8,7 +8,7 @@ idf_component_register(SRCS "main.c"
                             "${OPENLIBCLI_DIR}/utils/cli_args_parse.c"
                             # `show wifi`: built here, with the engine (the wifi_prov_mgr
                             # component can't depend on main)
-                            "${CMAKE_CURRENT_LIST_DIR}/../../../common/wifi_prov_mgr/wifi_prov_mgr_cli.c"
+                            "${CMAKE_CURRENT_LIST_DIR}/../../../libs/wifi_prov_mgr/wifi_prov_mgr_cli.c"
                     INCLUDE_DIRS "."
                             "${OPENLIBCLI_DIR}"
                             "${OPENLIBCLI_DIR}/config"

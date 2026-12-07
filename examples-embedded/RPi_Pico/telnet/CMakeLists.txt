@@ -53,8 +53,8 @@ pico_sdk_init()
 # The OpenLibCLI engine, from the repository's cli/ (its full configuration, config/cli_config.h).
 set(OPENLIBCLI_DIR ${CMAKE_CURRENT_LIST_DIR}/../../../cli)
 
-# The WiFi connection manager shared by the demos (common/wifi_prov_mgr) and its Pico SDK port.
-set(WIFI_PROV_MGR_DIR ${CMAKE_CURRENT_LIST_DIR}/../../common/wifi_prov_mgr)
+# The WiFi connection manager shared by the demos (libs/wifi_prov_mgr) and its Pico SDK port.
+set(WIFI_PROV_MGR_DIR ${CMAKE_CURRENT_LIST_DIR}/../../libs/wifi_prov_mgr)
 
 # Add executable. Default name is the project name, version 0.1
 

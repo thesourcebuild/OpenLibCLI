@@ -1,5 +1,5 @@
 """
-WiFi connection manager for MicroPython: the twin of examples-embedded/common/wifi_prov_mgr
+WiFi connection manager for MicroPython: the twin of examples-embedded/libs/wifi_prov_mgr
 (the C version the Pico W, ESP32 and Arduino demos use).
 
 One state machine owns the station's connection: it joins, backs off with jitter after a
@@ -319,7 +319,7 @@ def link_for(wlan, platform=None):
 
 
 class WifiProvMgr:
-    """The manager (README.md in common/wifi_prov_mgr describes the transition table this
+    """The manager (README.md in libs/wifi_prov_mgr describes the transition table this
     class implements row by row). now_ms, ticks_diff and rand32 can be injected, for the
     tests: now_ms returns ticks that wrap at a port-defined period, and ticks_diff is the
     difference that goes with them.

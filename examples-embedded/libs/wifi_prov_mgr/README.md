@@ -226,12 +226,12 @@ least one tick); the lock is a static FreeRTOS mutex. Create the station netif w
 and `esp_wifi_start()`.
 
 - **Build:** the component is `ports/esp_idf/wifi_prov_mgr/` (named after its folder). Add
-  it with `set(EXTRA_COMPONENT_DIRS .../common/wifi_prov_mgr/ports/esp_idf/wifi_prov_mgr)`
+  it with `set(EXTRA_COMPONENT_DIRS .../libs/wifi_prov_mgr/ports/esp_idf/wifi_prov_mgr)`
   before `project()`, add `wifi_prov_mgr` to `main`'s `REQUIRES`, and compile
   `wifi_prov_mgr_cli.c` in `main` (it needs OpenLibCLI, and a component can't depend on
   `main`). The component builds only the core, the port rules and this port. Its folder
   holds only its `CMakeLists.txt`: ESP-IDF counts every file under a component's folder as
-  the component's, so with `common/wifi_prov_mgr` as the component, `main` building `show
+  the component's, so with `libs/wifi_prov_mgr` as the component, `main` building `show
   wifi` from there would draw ESP-IDF's "belongs to component" warning.
 - **No NVS:** the port sets `esp_wifi_set_storage(WIFI_STORAGE_RAM)`, so the configuration
   (the mode included) stays in RAM and no join writes flash. `nvs_flash_init()` stays in
@@ -328,7 +328,7 @@ UNO R4's 3 is `UP` with an address and `NO_IP` without, 4 is `CONNECT_FAILED` an
 From `examples-embedded/`, with the engine from the repository's `cli/` for `show wifi`:
 
 ```sh
-W=common/wifi_prov_mgr; E=../cli
+W=libs/wifi_prov_mgr; E=../cli
 gcc -std=gnu99 -Wall -Wextra -Wundef -Werror -I$W -I$E -I$E/config \
     $W/tests/test_wifi_prov_mgr.c $W/wifi_prov_mgr.c $W/wifi_prov_mgr_map.c \
     $W/wifi_prov_mgr_cli.c $E/cli.c -o test_wifi_prov_mgr && ./test_wifi_prov_mgr

@@ -52,7 +52,7 @@
 
 #include "cli_transport_telnet.hpp"
 
-/* The WiFi connection manager (a copy of common/wifi_prov_mgr, made by create-pkg.ps1). */
+/* The WiFi connection manager (a copy of libs/wifi_prov_mgr, made by create-pkg.ps1). */
 #include "src/wifi_prov_mgr/wifi_prov_mgr.h"
 #include "src/wifi_prov_mgr/wifi_prov_mgr_cli.h"
 #include "src/wifi_prov_mgr/wifi_prov_mgr_arduino.h"

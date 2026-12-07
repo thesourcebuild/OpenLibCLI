@@ -58,7 +58,7 @@ The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically.
 
 ### WiFi
 
-The connection is kept by [`common/wifi_prov_mgr`](../../common/wifi_prov_mgr) and its Pico
+The connection is kept by [`libs/wifi_prov_mgr`](../../libs/wifi_prov_mgr) and its Pico
 SDK port. The serial monitor shows each of its events, for example
 `WIFI FAILED reason=AUTH_FAILED code=-3 retry_ms=1430`:
 
