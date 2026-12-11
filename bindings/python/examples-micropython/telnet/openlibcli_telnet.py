@@ -2,9 +2,10 @@
 OpenLibCLI Telnet server for MicroPython network boards (Pico W, ESP32, ...) and the unix
 port.
 
-Copy cli_transport_telnet.py, wifi_conn_mgr.py (micropython/ in the wifi_conn_mgr library,
-the git submodule examples-embedded/libs/wifi_conn_mgr) and this file to the board, set
-WIFI_SSID and WIFI_PASSWORD below, and run it; then connect with
+Copy cli_transport_telnet.py, cli_telnet.py (the Telnet protocol, from
+bindings/python/src/openlibcli), wifi_conn_mgr.py (micropython/ in the wifi_conn_mgr
+library, the git submodule examples-embedded/libs/wifi_conn_mgr) and this file to the board,
+set WIFI_SSID and WIFI_PASSWORD below, and run it; then connect with
 `telnet <board address> 2323`. One client at a time: a client that connects while a session
 runs is turned away.
 

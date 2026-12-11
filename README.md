@@ -215,7 +215,8 @@ Uses `cli_serial_init()` to set up stdin/stdout transport, registers commands vi
 
 ### 2 — Telnet CLI server
 
-Uses `cli_telnet_init()` and `cli_telnet_negotiate()` to set up telnet transport, registers commands via `demo_register_commands()`, and drives the session with `cli_server_loop()`.
+Uses `cli_transport_telnet_init()` and `cli_telnet_negotiate()` to set up telnet transport, registers commands via `demo_register_commands()`, and drives the session with `cli_server_loop()`.
+The Telnet protocol itself is the library's [`cli/utils/cli_telnet`](cli/utils/cli_telnet.h) module, which every Telnet transport shares (desktop, ESP32, Pico W, Arduino); the transport only moves bytes. The desktop transport's own functions are named `cli_transport_telnet_*` (they were `cli_telnet_*`, which now names the protocol module's functions).
 Listens on TCP port **2323** by default, accepts one client at a time, and serves a CLI session with telnet negotiation and authentication. See [`examples/win_linux/telnet/cli_server_telnet.c`](examples/win_linux/telnet/cli_server_telnet.c).
 
 ### 3 — Embedded (STM32 / ESP32 / RPI PICO / AVR / ARDUINO)
@@ -411,11 +412,13 @@ typedef struct {
 
 | Transport | Init function | Header requirement |
 |---|---|---|
-| **Telnet** (RFC 854, IAC negotiation) | `cli_telnet_init()` + `cli_telnet_negotiate()` + `cli_telnet_listen()` / `cli_telnet_accept()` / `cli_telnet_close()` | POSIX / Winsock socket |
+| **Telnet** (RFC 854, IAC negotiation) | `cli_transport_telnet_init()` + `cli_transport_telnet_listen()` / `cli_transport_telnet_accept()` / `cli_transport_telnet_close()`, with the protocol's `cli_telnet_negotiate()` / `cli_telnet_set_session()` | POSIX / Winsock socket |
 | **Raw TCP** | `cli_tcp_init()` + `cli_tcp_listen()` / `cli_tcp_accept()` | POSIX / Winsock socket |
 | **Serial** / **POSIX fd** | `cli_serial_init()` / `cli_fd_init()` | Stdin/Stdout or POSIX fds |
 | **Pipe** (named / anonymous) | `cli_pipe_init()` + `cli_named_pipe_listen()` / `cli_named_pipe_connect()` / `cli_anon_pipe_create()` | POSIX or Win32 |
 | **UNIX socket** | `cli_unix_socket_init()` + `cli_unix_listen()` / `cli_unix_accept()` | POSIX only |
+
+A Telnet transport for another network stack (an RTOS, lwIP raw, a vendor SDK) needs only its I/O: it gives `cli_telnet_init()` ([`cli/utils/cli_telnet.h`](cli/utils/cli_telnet.h)) functions that receive without waiting and send (`cli_telnet_io_t`), and the module does the Telnet protocol, as in the examples.
 
 ### Custom transport
 

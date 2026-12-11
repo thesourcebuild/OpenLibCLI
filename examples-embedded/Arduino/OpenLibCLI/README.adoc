@@ -7,7 +7,7 @@ This Arduino library package contains the core CLI sources under `src` and ready
 
 * `src` - core OpenLibCLI engine sources and headers (`src/config/cli_config.h` is the embedded configuration).
 * `examples/serial` - UART/Serial demo sketch.
-* `examples/telnet` - WiFi Telnet demo sketch.
+* `examples/telnet` - WiFi Telnet demo sketch. The Telnet protocol is the library's `utils/cli_telnet` (`src/utils/`); the sketch's `cli_transport_telnet.cpp` gives it the WiFi client's I/O.
 
 == Installation
 

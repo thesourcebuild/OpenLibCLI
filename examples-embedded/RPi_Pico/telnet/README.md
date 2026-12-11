@@ -54,7 +54,7 @@ Open a serial monitor (115200 baud) to see the assigned IP address, then connect
 telnet 192.168.100.24 2323
 ```
 
-The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically.
+The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically. The Telnet protocol is the library's `cli/utils/cli_telnet.c` (built from the repository's `cli/`, like the engine); `cli_transport_telnet.c` gives it the connection's I/O.
 
 ### WiFi
 

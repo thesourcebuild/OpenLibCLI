@@ -1247,7 +1247,7 @@ static void test_history_ring_evicts_oldest(void) {
 
   /* Long entries (as long as the editor takes, at most 302 characters) force wrap-around:
    * the newest commands must survive intact. */
-  enum { XS = (CLI_MAX_INPUT_LEN - 3 < 300) ? CLI_MAX_INPUT_LEN - 3 : 300 };
+#define XS ((CLI_MAX_INPUT_LEN - 3 < 300) ? CLI_MAX_INPUT_LEN - 3 : 300)
   char long_line[XS + 4];
   for (int i = 0; i < 20; i++) {
     memset(long_line, 'x', XS);
@@ -1263,14 +1263,15 @@ static void test_history_ring_evicts_oldest(void) {
    * long entry takes XS + 3 bytes. */
   out_clear();
   type("history\r");
-  if (CLI_MAX_HISTORY >= 2 && (XS + 3) + 8 <= CLI_HISTORY_BUF_SIZE) {
-    ASSERT_OUT("x19");
-  }
-  if (CLI_MAX_HISTORY >= 3 && 2 * (XS + 3) + 8 <= CLI_HISTORY_BUF_SIZE) {
-    ASSERT_OUT("x18");
-  }
+#if CLI_MAX_HISTORY >= 2 && (XS + 3) + 8 <= CLI_HISTORY_BUF_SIZE
+  ASSERT_OUT("x19");
+#endif
+#if CLI_MAX_HISTORY >= 3 && 2 * (XS + 3) + 8 <= CLI_HISTORY_BUF_SIZE
+  ASSERT_OUT("x18");
+#endif
   ASSERT_OUT("history");
   TEST_END();
+#undef XS
 }
 #endif
 

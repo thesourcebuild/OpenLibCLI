@@ -27,6 +27,7 @@ endif
 src = files(
     'cli/cli.c',
     'cli/utils/cli_args_parse.c',
+    'cli/utils/cli_telnet.c',
 )
 inc = include_directories('cli')
 
@@ -84,7 +85,7 @@ install_headers('cli/cli.h', 'cli/cli_env_detect.h', 'cli/cli_version.h',
     subdir : 'OpenLibCLI')
 install_headers('cli/config/cli_config.h', 'cli/config/cli_embedded_config.h',
     subdir : 'OpenLibCLI/config')
-install_headers('cli/utils/cli_args_parse.h',
+install_headers('cli/utils/cli_args_parse.h', 'cli/utils/cli_telnet.h',
     subdir : 'OpenLibCLI/utils')
 
 # ── Installed examples find the shared library through an rpath relative to their own

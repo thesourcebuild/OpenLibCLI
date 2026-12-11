@@ -140,6 +140,7 @@ endif()
 set(CLI_SOURCES
     cli/cli.c
     cli/utils/cli_args_parse.c
+    cli/utils/cli_telnet.c
 )
 
 # =========================================================================
@@ -219,6 +220,14 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     target_include_directories(fuzz_cli_engine PRIVATE cli)
     target_link_libraries(fuzz_cli_engine PRIVATE ${PLATFORM_LIBS})
     add_test(NAME cli_engine_fuzz COMMAND fuzz_cli_engine)
+
+    # Telnet protocol (cli/utils/cli_telnet) on a fake connection: no sockets.
+    add_executable(test_cli_telnet
+        tests/test_cli_telnet.c
+        ${CLI_SOURCES})
+    target_include_directories(test_cli_telnet PRIVATE cli)
+    target_link_libraries(test_cli_telnet PRIVATE ${PLATFORM_LIBS})
+    add_test(NAME cli_telnet COMMAND test_cli_telnet)
 
     # Telnet transport (examples/win_linux/telnet) over a loopback TCP connection.
     add_executable(test_telnet_transport
@@ -331,7 +340,8 @@ endif()
 # =========================================================================
 if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
     set(CLI_LTO_TARGETS)
-    foreach(_t cli_shared test_cli_args_parse test_cli_engine fuzz_cli_engine test_telnet_transport
+    foreach(_t cli_shared test_cli_args_parse test_cli_engine fuzz_cli_engine test_cli_telnet
+               test_telnet_transport
                cli_server_telnet cli_server_tcp cli_server_serial cli_server_pipe
                cli_server_unix_socket)
         if(TARGET ${_t})

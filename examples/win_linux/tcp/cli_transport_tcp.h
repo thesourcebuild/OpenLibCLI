@@ -4,9 +4,9 @@
  *
  * Abstracts WinSock2 / POSIX BSD socket differences for creating a listening
  * TCP server and for binding an accepted stream socket to a
- * @c cli_transport_struct_t. Pair with the Telnet transport (@c cli_transport_telnet.h) for a
- * Telnet-aware session, or use @c cli_tcp_init() for a raw byte-stream
- * session.
+ * @c cli_transport_struct_t. Use the Telnet transport (@c cli_transport_telnet.h, with the
+ * Telnet protocol of @c utils/cli_telnet.h) for a Telnet-aware session, or @c cli_tcp_init()
+ * for a raw byte-stream session.
  *
  * **Typical server loop**
  * @code

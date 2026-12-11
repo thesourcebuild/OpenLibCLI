@@ -1,5 +1,7 @@
 """Tests for the MicroPython Telnet transport
-(examples-micropython/telnet/cli_transport_telnet.py), over a loopback TCP connection.
+(examples-micropython/telnet/cli_transport_telnet.py), over a loopback TCP connection: its
+socket I/O and dead-client detection. The Telnet protocol itself (cli_telnet.py) is tested
+by tests/test_cli_telnet.py, which runs under MicroPython too.
 
 Run with a MicroPython that has sockets and the openlibcli module, for example the unix port
 built by scripts/build_micropython_unix.sh:
@@ -15,11 +17,12 @@ import openlibcli as cli
 
 _HERE = __file__.rsplit("/", 1)[0] if "/" in __file__ else "."
 sys.path.append(_HERE + "/../../../examples-micropython/telnet")
+sys.path.append(_HERE + "/../../../src/openlibcli")  # cli_telnet.py, which the transport uses
 import cli_transport_telnet as telnet  # noqa: E402
 
-IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
-EL, EC, AYT, NOP = 248, 247, 246, 241
-ECHO, SGA, NAWS, LINEMODE, TTYPE = 1, 3, 31, 34, 24
+IAC, DONT, DO, WILL, SB, SE = 255, 254, 253, 251, 250, 240
+NOP = 241
+ECHO, SGA, NAWS, LINEMODE = 1, 3, 31, 34
 
 NEGOTIATION = bytes((IAC, WILL, ECHO, IAC, WILL, SGA, IAC, DONT, LINEMODE, IAC, DO, NAWS))
 
@@ -109,30 +112,6 @@ def with_pair(test):
     return run
 
 
-# ── Negotiation ──────────────────────────────────────────────────────────────
-
-@with_pair
-def test_answers_to_its_requests_are_not_acknowledged(transport, client):
-    assert decode(transport, client, bytes((IAC, DO, ECHO, IAC, DO, SGA, IAC, WILL, NAWS))) == b""
-    assert sent(transport, client) == b""
-
-
-@with_pair
-def test_option_change_is_confirmed_once(transport, client):
-    decode(transport, client, bytes((IAC, DO, ECHO, IAC, DO, SGA, IAC, WILL, NAWS)))
-    decode(transport, client, bytes((IAC, DONT, ECHO, IAC, DONT, ECHO, IAC, WONT, NAWS)))
-    assert sent(transport, client) == bytes((IAC, WONT, ECHO, IAC, DONT, NAWS))
-    decode(transport, client, bytes((IAC, DO, ECHO, IAC, DO, ECHO)))
-    assert sent(transport, client) == bytes((IAC, WILL, ECHO))
-
-
-@with_pair
-def test_other_options_stay_disabled(transport, client):
-    decode(transport, client, bytes((IAC, DO, TTYPE, IAC, DONT, TTYPE, IAC, WILL, TTYPE,
-                                     IAC, WONT, TTYPE, IAC, WILL, LINEMODE)))
-    assert sent(transport, client) == bytes((IAC, WONT, TTYPE, IAC, DONT, TTYPE,
-                                             IAC, DONT, LINEMODE))
-
 
 # ── Input ────────────────────────────────────────────────────────────────────
 
@@ -140,25 +119,6 @@ def test_other_options_stay_disabled(transport, client):
 def test_data_bytes(transport, client):
     raw = b"ab" + bytes((IAC, IAC)) + b"c\x00d" + b"\x1b[A\x1b[3~"
     assert decode(transport, client, raw) == b"ab\xffcd\x1b[A\x1b[3~"
-
-
-@with_pair
-def test_editing_commands(transport, client):
-    raw = b"x" + bytes((IAC, EC, IAC, EL, IAC, NOP, IAC, AYT)) + b"y"
-    assert decode(transport, client, raw) == b"x\x08\x15y"
-    assert sent(transport, client) == b"\x07"  # AYT: a bell
-
-
-@with_pair
-def test_unterminated_subnegotiation_is_given_up(transport, client):
-    raw = bytes((IAC, SB, TTYPE)) + b"z" * 70 + b"q"
-    # The option and 63 bytes fit in the limit (64): the 64th byte ends the block
-    assert decode(transport, client, raw) == b"z" * 6 + b"q"
-
-
-@with_pair
-def test_command_inside_subnegotiation_ends_it(transport, client):
-    assert decode(transport, client, bytes((IAC, SB, TTYPE, 0, IAC, EC)) + b"q") == b"\x08q"
 
 
 @with_pair
@@ -182,35 +142,13 @@ def test_output_escapes_iac(transport, client):
 def test_width_reaches_the_session(transport, client):
     session = cli.Session("mp", transport, 16)
     transport.set_session(session)
+    decode(transport, client, bytes((IAC, WILL, NAWS)))  # the answer to our DO NAWS
     decode(transport, client, naws(100))
     assert session.cli_get_terminal_width() == 100
     decode(transport, client, naws(0x1FF))  # an escaped 0xFF in the payload
     assert session.cli_get_terminal_width() == 0x1FF
     decode(transport, client, naws(0))  # unknown: not used
     assert session.cli_get_terminal_width() == 0x1FF
-
-
-@with_pair
-def test_width_follows_the_input_sent_before_it(transport, client):
-    session = cli.Session("mp", transport, 16)
-    transport.set_session(session)
-    client.write(b"x" + naws(90) + bytes((_END,)))
-    deadline = time.ticks_add(time.ticks_ms(), 5000)
-    while transport.available() == 0:
-        transport.wait(500)
-        assert time.ticks_diff(deadline, time.ticks_ms()) > 0, "no input"
-    assert session.cli_get_terminal_width() == 0  # "x" is not read yet
-    assert next_byte(transport, deadline) == ord("x")
-    assert next_byte(transport, deadline) == _END
-    assert session.cli_get_terminal_width() == 90
-
-
-@with_pair
-def test_width_known_before_the_session_is_applied(transport, client):
-    decode(transport, client, naws(120))
-    session = cli.Session("mp", transport, 16)
-    transport.set_session(session)
-    assert session.cli_get_terminal_width() == 120
 
 
 # ── Dead-client detection ────────────────────────────────────────────────────

@@ -62,7 +62,7 @@ Native Pico SDK projects (CMake, or VS Code with the Raspberry Pi Pico extension
 
 Both build to `OpenLibCLI.uf2`, flashed with BOOTSEL or `picotool load`. See each project's README for the board selection and build steps.
 
-The Telnet demos (ESP32, Pico W, Arduino) negotiate echo, suppress-go-ahead and the window size (NAWS, passed to the line editor), and drop a client that vanished without closing (TCP keepalive; on Arduino where the board's core offers it: Pico W, ESP32) so the next one can connect. In every demo, `exit` / `quit`, and 60 s of inactivity once something was typed, start the session again at the banner and login on the same line.
+The Telnet demos (ESP32, Pico W, Arduino) share the Telnet protocol with the desktop example: it is the library's `cli/utils/cli_telnet`, and each demo's transport only moves bytes. They negotiate echo, suppress-go-ahead and the window size (NAWS, passed to the line editor), and drop a client that vanished without closing (TCP keepalive; on Arduino where the board's core offers it: Pico W, ESP32) so the next one can connect. In every demo, `exit` / `quit`, and 60 s of inactivity once something was typed, start the session again at the banner and login on the same line.
 
 ## Contributions
 

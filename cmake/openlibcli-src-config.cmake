@@ -15,7 +15,8 @@ get_filename_component(_OPENLIBCLI_PREFIX "${CMAKE_CURRENT_LIST_DIR}/../../.." A
 if(NOT TARGET OpenLibCLI::OpenLibCLI)
     add_library(OpenLibCLI STATIC
         "${_OPENLIBCLI_PREFIX}/share/OpenLibCLI/src/cli.c"
-        "${_OPENLIBCLI_PREFIX}/share/OpenLibCLI/src/utils/cli_args_parse.c")
+        "${_OPENLIBCLI_PREFIX}/share/OpenLibCLI/src/utils/cli_args_parse.c"
+        "${_OPENLIBCLI_PREFIX}/share/OpenLibCLI/src/utils/cli_telnet.c")
     target_include_directories(OpenLibCLI PUBLIC "${_OPENLIBCLI_PREFIX}/include/OpenLibCLI")
     if(WIN32)
         target_link_libraries(OpenLibCLI PUBLIC ws2_32)

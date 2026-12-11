@@ -1,5 +1,8 @@
 """The example transports (examples/win_linux): Telnet over a loopback TCP connection, and
-the serial transport's translation of Windows console keys."""
+the serial transport's translation of Windows console keys.
+
+The Telnet transport's socket I/O is tested here; the Telnet protocol itself
+(openlibcli.cli_telnet) in test_cli_telnet.py."""
 
 from __future__ import annotations
 
@@ -27,9 +30,8 @@ def _load(path: Path) -> ModuleType:
 telnet = _load(_EXAMPLES / "telnet" / "cli_transport_telnet.py")
 serial = _load(_EXAMPLES / "serial" / "cli_transport_serial.py")
 
-IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
-EL, EC, AYT, NOP = 248, 247, 246, 241
-ECHO, SGA, NAWS, LINEMODE, TTYPE = 1, 3, 31, 34, 24
+IAC, DONT, DO, WILL, SB, SE = 255, 254, 253, 251, 250, 240
+ECHO, SGA, NAWS, LINEMODE = 1, 3, 31, 34
 
 NEGOTIATION = bytes([IAC, WILL, ECHO, IAC, WILL, SGA, IAC, DONT, LINEMODE, IAC, DO, NAWS])
 
@@ -99,38 +101,6 @@ def sent(transport, client: socket.socket) -> bytes:
     return data[:-len(_SENT_END)]
 
 
-# ── Telnet: negotiation ──────────────────────────────────────────────────────
-
-def test_telnet_answers_to_its_requests_are_not_acknowledged(telnet_pair):
-    transport, client = telnet_pair
-    assert decode(transport, client, bytes([IAC, DO, ECHO, IAC, DO, SGA, IAC, WILL, NAWS])) == b""
-    assert sent(transport, client) == b""
-
-
-def test_telnet_option_change_is_confirmed_once(telnet_pair):
-    transport, client = telnet_pair
-    decode(transport, client, bytes([IAC, DO, ECHO, IAC, DO, SGA, IAC, WILL, NAWS]))
-    decode(transport, client, bytes([IAC, DONT, ECHO, IAC, DONT, ECHO, IAC, WONT, NAWS]))
-    assert sent(transport, client) == bytes([IAC, WONT, ECHO, IAC, DONT, NAWS])
-    decode(transport, client, bytes([IAC, DO, ECHO, IAC, DO, ECHO]))
-    assert sent(transport, client) == bytes([IAC, WILL, ECHO])
-
-
-def test_telnet_refusal_of_its_request_is_not_acknowledged(telnet_pair):
-    transport, client = telnet_pair
-    decode(transport, client, bytes([IAC, DONT, ECHO, IAC, WONT, NAWS]))
-    assert sent(transport, client) == b""
-    decode(transport, client, bytes([IAC, DO, ECHO]))  # asked for later: a change
-    assert sent(transport, client) == bytes([IAC, WILL, ECHO])
-
-
-def test_telnet_other_options_stay_disabled(telnet_pair):
-    transport, client = telnet_pair
-    decode(transport, client, bytes([IAC, DO, TTYPE, IAC, DONT, TTYPE, IAC, WILL, TTYPE,
-                                     IAC, WONT, TTYPE, IAC, WILL, LINEMODE]))
-    assert sent(transport, client) == bytes([IAC, WONT, TTYPE, IAC, DONT, TTYPE,
-                                             IAC, DONT, LINEMODE])
-
 
 # ── Telnet: input ────────────────────────────────────────────────────────────
 
@@ -138,26 +108,6 @@ def test_telnet_data_bytes(telnet_pair):
     transport, client = telnet_pair
     raw = b"ab" + bytes([IAC, IAC]) + b"c\x00d" + b"\x1b[A\x1b[3~"
     assert decode(transport, client, raw) == b"ab\xffcd\x1b[A\x1b[3~"
-
-
-def test_telnet_editing_commands(telnet_pair):
-    transport, client = telnet_pair
-    raw = b"x" + bytes([IAC, EC, IAC, EL, IAC, NOP, IAC, AYT]) + b"y"
-    assert decode(transport, client, raw) == b"x\x08\x15y"
-    assert sent(transport, client) == b"\x07"  # AYT: a bell
-
-
-def test_telnet_unterminated_subnegotiation_is_given_up(telnet_pair):
-    transport, client = telnet_pair
-    raw = bytes([IAC, SB, TTYPE]) + b"z" * 70 + b"q"
-    # The option and 63 bytes fit in the limit (64): the 64th byte ends the block
-    assert decode(transport, client, raw) == b"z" * 6 + b"q"
-
-
-def test_telnet_command_inside_subnegotiation_ends_it(telnet_pair):
-    transport, client = telnet_pair
-    raw = bytes([IAC, SB, TTYPE, 0, IAC, EC]) + b"q"
-    assert decode(transport, client, raw) == b"\x08q"
 
 
 def test_telnet_client_close_ends_the_input(telnet_pair):
@@ -212,36 +162,13 @@ def session_on(telnet_pair):
 
 def test_telnet_width_reaches_the_session(session_on):
     session, transport, client = session_on
+    decode(transport, client, bytes([IAC, WILL, NAWS]))  # the answer to our DO NAWS
     decode(transport, client, naws(100))
     assert session.cli_get_terminal_width() == 100
     decode(transport, client, naws(0x1FF))  # an escaped 0xFF in the payload
     assert session.cli_get_terminal_width() == 0x1FF
     decode(transport, client, naws(0))  # unknown: not used
     assert session.cli_get_terminal_width() == 0x1FF
-
-
-def test_telnet_width_follows_the_input_sent_before_it(session_on):
-    session, transport, client = session_on
-    client.sendall(b"x" + naws(90) + bytes([_END]))
-    deadline = time.monotonic() + 5
-    while transport._available() == 0:
-        transport.wait(0.5)
-        assert time.monotonic() < deadline, "no input"
-    assert session.cli_get_terminal_width() == 0  # "x" is not read yet
-    assert next_byte(transport, deadline) == ord("x")
-    assert next_byte(transport, deadline) == _END
-    assert session.cli_get_terminal_width() == 90
-
-
-def test_telnet_width_known_before_the_session_is_applied(telnet_pair):
-    transport, client = telnet_pair
-    decode(transport, client, naws(120))
-    session = cli.Session("host", transport, cmd_pool_size=16)
-    try:
-        transport.set_session(session)
-        assert session.cli_get_terminal_width() == 120
-    finally:
-        session.cli_free()
 
 
 # ── Serial: Windows console keys ─────────────────────────────────────────────

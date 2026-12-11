@@ -66,6 +66,7 @@ add_executable(OpenLibCLI
         cli_transport_telnet.c
         ${OPENLIBCLI_DIR}/cli.c
         ${OPENLIBCLI_DIR}/utils/cli_args_parse.c
+        ${OPENLIBCLI_DIR}/utils/cli_telnet.c
         ${WIFI_CONN_MGR_CLI_DIR}/wifi_conn_mgr_cli.c
         )
 

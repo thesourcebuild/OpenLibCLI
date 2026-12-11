@@ -205,11 +205,11 @@ static bool s_led_on = false;           /* the state the led command left the LE
 static demo_app_data_t s_app;
 static cli_struct_t s_cli;
 static cli_cmd_struct_t s_cmd_pool[CLI_MAX_COMMANDS];
-static cli_telnet_ctx_struct_t s_telnet_ctx;
+static cli_transport_telnet_ctx_t s_telnet_ctx;
 static cli_transport_struct_t s_transport;
 static uint32_t s_session_id = 0;
 #if DEMO_HAS_BOARD_RESET
-static bool s_reset_requested = false; /* set by 'reboot': cli_telnet_poll() resets the board */
+static bool s_reset_requested = false; /* set by 'reboot': telnet_demo_poll() resets the board */
 #endif
 
 #if CLI_ENABLE_TIMMING_STATS
@@ -232,9 +232,9 @@ static int8_t cmd_add(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const
 static int8_t cmd_sub(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
 static void cli_register_commands(cli_struct_t *cli);
 
-static void cli_telnet_demo_setup(void *client_handle);
-static void cli_telnet_poll(void);
-static void cli_telnet_demo_shutdown(void);
+static void telnet_demo_setup(WiFiClient *client);
+static void telnet_demo_poll(void);
+static void telnet_demo_shutdown(void);
 static void telnet_client_keepalive(WiFiClient &client);
 #if DEMO_HAS_BOARD_RESET
 static void board_reset(void);
@@ -310,7 +310,7 @@ void loop(void) {
       s_telnet_client = incoming;
       telnet_client_keepalive(s_telnet_client);
       s_client_active = true;
-      cli_telnet_demo_setup(&s_telnet_client);
+      telnet_demo_setup(&s_telnet_client);
       s_session_restarts = wifi_radio_restarts();
 
       Serial.println("Telnet client connected.");
@@ -324,13 +324,13 @@ void loop(void) {
     /* A radio restart since the session began: its connection is gone, so the session ends
      * as for a client that disconnects. */
     Serial.println("WiFi radio restarted: ending the session.");
-    cli_telnet_demo_shutdown();
+    telnet_demo_shutdown();
   }
 
   if (s_client_active) {
     /* Ends the session (and the connection) when the client went away or the session
      * stopped itself (e.g. a write to the client failed). */
-    cli_telnet_poll();
+    telnet_demo_poll();
 
 #if CLI_ENABLE_TIMMING_STATS
     if (s_client_active) {
@@ -465,7 +465,7 @@ static int8_t cmd_reboot(cli_struct_t *cli, const char *cmd, cli_argc_t argc, co
   (void)cmd;
   (void)argc;
   (void)argv;
-  int8_t rc = CLI_ERR_QUIT; /* ends the session (no prompt): cli_telnet_poll() then resets */
+  int8_t rc = CLI_ERR_QUIT; /* ends the session (no prompt): telnet_demo_poll() then resets */
 
 #if DEMO_HAS_BOARD_RESET
   cli_println(cli, "Resetting the system...");
@@ -601,12 +601,12 @@ static void cli_register_commands(cli_struct_t *cli) {
                        "Subtract two numbers (sub <a> <b>)");
 }
 
-static void cli_telnet_demo_setup(void *client_handle) {
+static void telnet_demo_setup(WiFiClient *client) {
   cli_platform_struct_t platform;
 
-  if (client_handle) {
-    cli_transport_telnet_init(&s_telnet_ctx, &s_transport, client_handle);
-    cli_transport_telnet_negotiate(&s_telnet_ctx);
+  if (client) {
+    cli_transport_telnet_init(&s_telnet_ctx, &s_transport, client);
+    (void)cli_telnet_negotiate(&s_telnet_ctx.telnet);
 
     memset(&platform, 0, sizeof(platform));
     platform.now_sec = arduino_now_sec;
@@ -618,7 +618,7 @@ static void cli_telnet_demo_setup(void *client_handle) {
 
     cli_init(&s_cli, "router", &s_transport, &platform, s_cmd_pool, (sizeof(s_cmd_pool) / sizeof(s_cmd_pool[0])));
     /* The client's window width (NAWS) goes to the line editor, also after a resize. */
-    cli_transport_telnet_set_session(&s_telnet_ctx, &s_cli);
+    cli_telnet_set_session(&s_telnet_ctx.telnet, &s_cli);
 
     /* Telnet clients (PuTTY, telnet) are ANSI/VT100 terminals: cursor-key editing, 'clear'. */
     cli_set_ansi_supported(&s_cli, true);
@@ -659,11 +659,10 @@ static void cli_telnet_demo_setup(void *client_handle) {
   }
 }
 
-static void cli_telnet_poll(void) {
+static void telnet_demo_poll(void) {
   if (cli_transport_telnet_client_connected(&s_telnet_ctx)) {
-    cli_telnet_handler(&s_telnet_ctx);
     if (cli_session_engine(&s_cli) != CLI_OK) {
-      cli_telnet_demo_shutdown();
+      telnet_demo_shutdown();
 #if DEMO_HAS_BOARD_RESET
       if (s_reset_requested) {
         /* 'reboot' ended the session: reset once its reply and the close have left. */
@@ -673,7 +672,7 @@ static void cli_telnet_poll(void) {
 #endif
     }
   } else {
-    cli_telnet_demo_shutdown();
+    telnet_demo_shutdown();
   }
 }
 
@@ -694,7 +693,7 @@ static void board_reset(void) {
 }
 #endif
 
-static void cli_telnet_demo_shutdown(void) {
+static void telnet_demo_shutdown(void) {
   /* The session is over: drop the connection too, so the client is not left hanging and
    * the next client is accepted. */
   cli_done(&s_cli);
@@ -705,7 +704,7 @@ static void cli_telnet_demo_shutdown(void) {
 
 /**
  * @brief Enable dead-client detection on @p client: a client that vanished without
- *        closing then reads as disconnected and its session ends (cli_telnet_poll()).
+ *        closing then reads as disconnected and its session ends (telnet_demo_poll()).
  *        Cores without a keepalive API leave the connection as it is.
  */
 static void telnet_client_keepalive(WiFiClient &client) {

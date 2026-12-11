@@ -1,12 +1,14 @@
 /**
  * @file test_telnet_transport.c
  * @brief Tests of the desktop Telnet transport (examples/win_linux/telnet) over a loopback
- *        TCP connection: option negotiation, the decoded input and the window width (NAWS).
+ *        TCP connection: its socket I/O, with the opening requests, input and output through
+ *        the socket, the client's close, the wait for input and the keepalive options.
  *
  * Self-contained test harness — no external framework required.
  *
  * The transport serves the accepted end of the connection; the other end is a plain socket
- * of the test, which sends raw Telnet bytes and reads what the transport answers.
+ * of the test, which sends raw Telnet bytes and reads what the transport answers. The Telnet
+ * protocol itself (cli/utils/cli_telnet) is tested on its own by test_cli_telnet.c.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -29,6 +31,7 @@ typedef SOCKET test_sock_t;
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -113,18 +116,10 @@ static void assert_bytes(const uint8_t *got, int len, const uint8_t *want, size_
 #define IAC  255
 #define DONT 254
 #define DO   253
-#define WONT 252
 #define WILL 251
-#define SB   250
-#define EL   248
-#define EC   247
-#define AYT  246
-#define NOP  241
-#define SE   240
 
 #define OPT_ECHO     1
 #define OPT_SGA      3
-#define OPT_TTYPE    24
 #define OPT_NAWS     31
 #define OPT_LINEMODE 34
 
@@ -143,7 +138,7 @@ static const uint8_t k_negotiation[] = {IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA,
  *=======================================================================================*/
 
 typedef struct {
-  cli_telnet_ctx_struct_t ctx;
+  cli_transport_telnet_ctx_t ctx;
   cli_transport_struct_t tp;
   test_sock_t client; /* the test's end */
 } pair_t;
@@ -197,14 +192,14 @@ static bool pair_open(pair_t *p) {
     p->client = socket(AF_INET, SOCK_STREAM, 0);
     if (p->client != TEST_INVALID_SOCKET &&
         connect(p->client, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
-      int32_t server = cli_telnet_accept((int32_t)listener);
+      int32_t server = cli_transport_telnet_accept((int32_t)listener);
       if (server >= 0) {
         uint8_t negotiation[sizeof(k_negotiation)];
 
         (void)setsockopt(p->client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout,
                          sizeof(timeout));
-        cli_telnet_init(&p->ctx, &p->tp, server);
-        cli_telnet_negotiate(&p->ctx);
+        cli_transport_telnet_init(&p->ctx, &p->tp, server);
+        (void)cli_telnet_negotiate(&p->ctx.telnet);
         ok = client_recv(p, negotiation, (int)sizeof(negotiation));
         ASSERT(ok);
         ASSERT_BYTES(negotiation, ok ? (int)sizeof(negotiation) : -1, k_negotiation);
@@ -219,7 +214,7 @@ static bool pair_open(pair_t *p) {
 }
 
 static void pair_close(pair_t *p) {
-  cli_telnet_close(p->ctx.fd);
+  cli_transport_telnet_close(p->ctx.fd);
   if (p->client != TEST_INVALID_SOCKET) {
     TEST_CLOSE(p->client);
   }
@@ -234,7 +229,7 @@ static int next_byte(pair_t *p) {
   for (int i = 0; i < WAITS && !done; i++) {
     cli_transport_ret_t avail;
 
-    (void)cli_telnet_wait(&p->ctx, WAIT_MS);
+    (void)cli_transport_telnet_wait(&p->ctx, WAIT_MS);
     avail = p->tp.available(p->tp.ctx);
     if (avail < 0) {
       done = true;
@@ -287,83 +282,6 @@ static int sent(pair_t *p, uint8_t *out) {
   return (len >= marker_len) ? len - marker_len : -1;
 }
 
-/** NAWS sub-negotiation for a window @p width wide (0xFF bytes of the size escaped). */
-static int naws(uint16_t width, uint8_t *out) {
-  const uint8_t size[4] = {(uint8_t)(width >> 8), (uint8_t)(width & 0xFFU), 0U, 40U};
-  int len = 0;
-
-  out[len++] = IAC;
-  out[len++] = SB;
-  out[len++] = OPT_NAWS;
-  for (int i = 0; i < 4; i++) {
-    out[len++] = size[i];
-    if (size[i] == IAC) {
-      out[len++] = IAC;
-    }
-  }
-  out[len++] = IAC;
-  out[len++] = SE;
-  return len;
-}
-
-/*=======================================================================================
- * Negotiation
- *=======================================================================================*/
-
-static void test_answers_to_its_requests_are_not_acknowledged(void) {
-  static const uint8_t answers[] = {IAC, DO, OPT_ECHO, IAC, DO, OPT_SGA, IAC, WILL, OPT_NAWS};
-  uint8_t out[BUF_SIZE];
-  pair_t p;
-
-  TEST_START("answers_to_its_requests_are_not_acknowledged");
-  if (pair_open(&p)) {
-    ASSERT_EQ(decode(&p, answers, (int)sizeof(answers), out), 0);
-    ASSERT_EQ(sent(&p, out), 0);
-    pair_close(&p);
-  }
-  TEST_END();
-}
-
-static void test_option_change_is_confirmed_once(void) {
-  static const uint8_t answers[] = {IAC, DO, OPT_ECHO, IAC, DO, OPT_SGA, IAC, WILL, OPT_NAWS};
-  static const uint8_t turn_off[] = {IAC,  DONT, OPT_ECHO, IAC, DONT,
-                                     OPT_ECHO, IAC, WONT, OPT_NAWS};
-  static const uint8_t turned_off[] = {IAC, WONT, OPT_ECHO, IAC, DONT, OPT_NAWS};
-  static const uint8_t turn_on[] = {IAC, DO, OPT_ECHO, IAC, DO, OPT_ECHO};
-  static const uint8_t turned_on[] = {IAC, WILL, OPT_ECHO};
-  uint8_t out[BUF_SIZE];
-  pair_t p;
-
-  TEST_START("option_change_is_confirmed_once");
-  if (pair_open(&p)) {
-    (void)decode(&p, answers, (int)sizeof(answers), out);
-    (void)decode(&p, turn_off, (int)sizeof(turn_off), out);
-    ASSERT_BYTES(out, sent(&p, out), turned_off);
-    (void)decode(&p, turn_on, (int)sizeof(turn_on), out);
-    ASSERT_BYTES(out, sent(&p, out), turned_on);
-    pair_close(&p);
-  }
-  TEST_END();
-}
-
-static void test_other_options_stay_disabled(void) {
-  static const uint8_t requests[] = {IAC, DO,   OPT_TTYPE, IAC, DONT, OPT_TTYPE, IAC,
-                                     WILL, OPT_TTYPE, IAC, WONT, OPT_TTYPE, IAC, WILL,
-                                     OPT_LINEMODE};
-  static const uint8_t refused[] = {IAC,  WONT, OPT_TTYPE, IAC, DONT,
-                                    OPT_TTYPE, IAC, DONT, OPT_LINEMODE};
-  uint8_t out[BUF_SIZE];
-  pair_t p;
-
-  TEST_START("other_options_stay_disabled");
-  if (pair_open(&p)) {
-    (void)decode(&p, requests, (int)sizeof(requests), out);
-    ASSERT_BYTES(out, sent(&p, out), refused);
-    pair_close(&p);
-  }
-  TEST_END();
-}
-
 /*=======================================================================================
  * Input
  *=======================================================================================*/
@@ -383,72 +301,6 @@ static void test_data_bytes(void) {
   TEST_END();
 }
 
-static void test_editing_commands(void) {
-  static const uint8_t raw[] = {'x', IAC, EC, IAC, EL, IAC, NOP, IAC, AYT, 'y'};
-  static const uint8_t data[] = {'x', 0x08, 0x15, 'y'};
-  static const uint8_t bell[] = {0x07}; /* the answer to "are you there" */
-  uint8_t out[BUF_SIZE];
-  pair_t p;
-
-  TEST_START("editing_commands");
-  if (pair_open(&p)) {
-    ASSERT_BYTES(out, decode(&p, raw, (int)sizeof(raw), out), data);
-    ASSERT_BYTES(out, sent(&p, out), bell);
-    pair_close(&p);
-  }
-  TEST_END();
-}
-
-static void test_unterminated_subnegotiation_is_given_up(void) {
-  static const uint8_t data[] = {'z', 'z', 'z', 'z', 'z', 'z', 'q'};
-  uint8_t raw[3 + 70 + 1];
-  uint8_t out[BUF_SIZE];
-  pair_t p;
-
-  TEST_START("unterminated_subnegotiation_is_given_up");
-  raw[0] = IAC;
-  raw[1] = SB;
-  raw[2] = OPT_TTYPE;
-  memset(&raw[3], 'z', 70);
-  raw[73] = 'q';
-  if (pair_open(&p)) {
-    /* The option and 63 bytes fit in the limit (64): the 64th byte ends the block. */
-    ASSERT_BYTES(out, decode(&p, raw, (int)sizeof(raw), out), data);
-    pair_close(&p);
-  }
-  TEST_END();
-}
-
-static void test_command_inside_subnegotiation_ends_it(void) {
-  static const uint8_t raw[] = {IAC, SB, OPT_TTYPE, 0, IAC, EC, 'q'};
-  static const uint8_t data[] = {0x08, 'q'};
-  uint8_t out[BUF_SIZE];
-  pair_t p;
-
-  TEST_START("command_inside_subnegotiation_ends_it");
-  if (pair_open(&p)) {
-    ASSERT_BYTES(out, decode(&p, raw, (int)sizeof(raw), out), data);
-    pair_close(&p);
-  }
-  TEST_END();
-}
-
-static void test_request_inside_subnegotiation_ends_it(void) {
-  static const uint8_t raw[] = {IAC, SB, OPT_TTYPE, 0, IAC, WILL, OPT_TTYPE, 'q'};
-  static const uint8_t data[] = {'q'};
-  static const uint8_t refused[] = {IAC, DONT, OPT_TTYPE};
-  uint8_t out[BUF_SIZE];
-  pair_t p;
-
-  TEST_START("request_inside_subnegotiation_ends_it");
-  if (pair_open(&p)) {
-    ASSERT_BYTES(out, decode(&p, raw, (int)sizeof(raw), out), data);
-    ASSERT_BYTES(out, sent(&p, out), refused);
-    pair_close(&p);
-  }
-  TEST_END();
-}
-
 static void test_client_close_ends_the_input(void) {
   pair_t p;
 
@@ -456,8 +308,20 @@ static void test_client_close_ends_the_input(void) {
   if (pair_open(&p)) {
     TEST_CLOSE(p.client);
     p.client = TEST_INVALID_SOCKET;
-    (void)cli_telnet_wait(&p.ctx, 5000U);
+    (void)cli_transport_telnet_wait(&p.ctx, 5000U);
     ASSERT_EQ(p.tp.available(p.tp.ctx), CLI_TELNET_ERR);
+    pair_close(&p);
+  }
+  TEST_END();
+}
+
+static void test_wait_times_out_without_input(void) {
+  pair_t p;
+
+  TEST_START("wait_times_out_without_input");
+  if (pair_open(&p)) {
+    ASSERT_EQ(cli_transport_telnet_wait(&p.ctx, 50U), 0);
+    ASSERT_EQ(p.tp.available(p.tp.ctx), 0);
     pair_close(&p);
   }
   TEST_END();
@@ -484,22 +348,46 @@ static void test_output_escapes_iac(void) {
 }
 
 /*=======================================================================================
- * Window Width (NAWS)
+ * Connection
  *=======================================================================================*/
 
-static void test_window_width(void) {
-  uint8_t raw[16];
-  uint8_t out[BUF_SIZE];
+/** The value of the integer socket option @p name at @p level of the transport's socket;
+ *  -1 when it cannot be read. */
+static long sock_option(pair_t *p, int level, int name) {
+  int value = 0;
+#if ENV_IS_WINDOWS
+  int len = (int)sizeof(value);
+#else
+  socklen_t len = (socklen_t)sizeof(value);
+#endif
+  long result = -1;
+
+  if (getsockopt((test_sock_t)p->ctx.fd, level, name, (char *)&value, &len) == 0) {
+    result = (long)value;
+  }
+  return result;
+}
+
+static void test_keepalive_is_on(void) {
   pair_t p;
 
-  TEST_START("window_width");
+  TEST_START("keepalive_is_on");
   if (pair_open(&p)) {
-    ASSERT_EQ(decode(&p, raw, naws(100U, raw), out), 0);
-    ASSERT_EQ(p.ctx.window_width, 100U);
-    ASSERT_EQ(decode(&p, raw, naws(0x1FFU, raw), out), 0); /* an escaped 0xFF in the size */
-    ASSERT_EQ(p.ctx.window_width, 0x1FFU);
-    ASSERT_EQ(decode(&p, raw, naws(0U, raw), out), 0); /* unknown: not used */
-    ASSERT_EQ(p.ctx.window_width, 0x1FFU);
+    ASSERT(sock_option(&p, SOL_SOCKET, SO_KEEPALIVE) > 0);
+#if defined(TCP_KEEPIDLE)
+    ASSERT_EQ(sock_option(&p, IPPROTO_TCP, TCP_KEEPIDLE),
+              (long)(CLI_TELNET_KEEPALIVE_IDLE_MS / 1000U));
+#elif defined(TCP_KEEPALIVE)
+    ASSERT_EQ(sock_option(&p, IPPROTO_TCP, TCP_KEEPALIVE),
+              (long)(CLI_TELNET_KEEPALIVE_IDLE_MS / 1000U));
+#endif
+#if defined(TCP_KEEPINTVL)
+    ASSERT_EQ(sock_option(&p, IPPROTO_TCP, TCP_KEEPINTVL),
+              (long)(CLI_TELNET_KEEPALIVE_INTERVAL_MS / 1000U));
+#endif
+#if defined(TCP_KEEPCNT)
+    ASSERT_EQ(sock_option(&p, IPPROTO_TCP, TCP_KEEPCNT), (long)CLI_TELNET_KEEPALIVE_COUNT);
+#endif
     pair_close(&p);
   }
   TEST_END();
@@ -521,24 +409,17 @@ int main(void) {
 #endif
 
   if (rc == 0) {
-    printf("\n--- negotiation ---\n");
-    RUN_SUITE(test_answers_to_its_requests_are_not_acknowledged);
-    RUN_SUITE(test_option_change_is_confirmed_once);
-    RUN_SUITE(test_other_options_stay_disabled);
-
+    /* Each connection checks the opening requests (pair_open()). */
     printf("\n--- input ---\n");
     RUN_SUITE(test_data_bytes);
-    RUN_SUITE(test_editing_commands);
-    RUN_SUITE(test_unterminated_subnegotiation_is_given_up);
-    RUN_SUITE(test_command_inside_subnegotiation_ends_it);
-    RUN_SUITE(test_request_inside_subnegotiation_ends_it);
     RUN_SUITE(test_client_close_ends_the_input);
+    RUN_SUITE(test_wait_times_out_without_input);
 
     printf("\n--- output ---\n");
     RUN_SUITE(test_output_escapes_iac);
 
-    printf("\n--- window width ---\n");
-    RUN_SUITE(test_window_width);
+    printf("\n--- connection ---\n");
+    RUN_SUITE(test_keepalive_is_on);
 
     printf("\n=== Results: %d tests, %d asserts, %d failures ===\n", s_tests_run, s_asserts,
            s_tests_fail);

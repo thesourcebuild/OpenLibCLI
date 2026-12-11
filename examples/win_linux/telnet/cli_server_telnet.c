@@ -75,7 +75,7 @@ static demo_app_data_struct_t s_app;
 #if CLI_ENABLE_TIMMING_STATS
 static uint32_t server_micros(void *ctx);
 #endif
-static int8_t cli_server_loop(cli_struct_t *cli);
+static int8_t cli_server_loop(cli_struct_t *cli, cli_transport_telnet_ctx_t *telnet_ctx);
 
 /*=======================================================================================
  * Public Functions
@@ -109,7 +109,7 @@ int main(int argc, char *argv[]) {
      * not kill the server. */
     signal(SIGPIPE, SIG_IGN);
 #endif
-    listen_fd = cli_telnet_listen(port);
+    listen_fd = cli_transport_telnet_listen(port);
   }
 
   if (result != 0) {
@@ -128,7 +128,7 @@ int main(int argc, char *argv[]) {
     uint32_t session_num = 0;
 
     while (true) {
-      int32_t client_fd = cli_telnet_accept(listen_fd);
+      int32_t client_fd = cli_transport_telnet_accept(listen_fd);
       if (client_fd < 0) {
         fprintf(stderr, "accept() failed\n");
         cli_sleep_ms(100U); /* back off: persistent errors (e.g. EMFILE) would spin */
@@ -137,10 +137,10 @@ int main(int argc, char *argv[]) {
         printf("Client connected (session %u)\n", ++session_num);
         fflush(stdout);
 
-        static cli_telnet_ctx_struct_t telnet_ctx;
+        static cli_transport_telnet_ctx_t telnet_ctx;
         static cli_transport_struct_t transport;
-        cli_telnet_init(&telnet_ctx, &transport, client_fd);
-        cli_telnet_negotiate(&telnet_ctx);
+        cli_transport_telnet_init(&telnet_ctx, &transport, client_fd);
+        (void)cli_telnet_negotiate(&telnet_ctx.telnet);
 
 #if CLI_ENABLE_TIMMING_STATS
         cli_platform_struct_t platform = {0};
@@ -151,7 +151,7 @@ int main(int argc, char *argv[]) {
         cli_init(&demo_cli, "router", &transport, NULL, demo_cmd_pool, CLI_MAX_COMMANDS);
 #endif
         /* The client's window width (NAWS) goes to the line editor, also after a resize. */
-        cli_telnet_set_session(&telnet_ctx, &demo_cli);
+        cli_telnet_set_session(&telnet_ctx.telnet, &demo_cli);
 
         //>! These are the defaults. For demonstration setting them explicitly here.
         cli_set_exit_root_policy(&demo_cli, CLI_EXIT_ROOT_POLICY_CLOSE_SESSION);
@@ -167,7 +167,7 @@ int main(int argc, char *argv[]) {
         /* One client at a time: an idle connection is closed so the next client can get in. */
         cli_set_idle_timeout_mode(&demo_cli, CLI_IDLE_TIMEOUT_POLICY_CLOSE);
 
-        int8_t rc = cli_server_loop(&demo_cli);
+        int8_t rc = cli_server_loop(&demo_cli, &telnet_ctx);
 
 #if CLI_ENABLE_TIMMING_STATS
         cli_tick_stats_struct_t stats;
@@ -180,7 +180,7 @@ int main(int argc, char *argv[]) {
         fflush(stdout);
 
         cli_done(&demo_cli);
-        cli_telnet_close(client_fd);
+        cli_transport_telnet_close(client_fd);
       }
     }
   }
@@ -195,19 +195,19 @@ int main(int argc, char *argv[]) {
 /**
  * @brief Blocking session loop runs @c cli_session_engine() until exit.
  *
- * @param[in] cli  Active CLI session.
+ * @param[in] cli         Active CLI session.
+ * @param[in] telnet_ctx  The session's Telnet connection (waited on for input).
  *
  * @return @c CLI_ERR_QUIT on clean exit, @c CLI_ERR on transport error.
  */
-static int8_t cli_server_loop(cli_struct_t *cli) {
+static int8_t cli_server_loop(cli_struct_t *cli, cli_transport_telnet_ctx_t *telnet_ctx) {
   cli_start(cli);
   int8_t rc;
   while (1) {
     /* Wait up to a second for input (timers still run in between). Not before the banner
      * and the first prompt, which are shown at once. */
     if (cli_get_session_state(cli) == CLI_SESSION_RUN) {
-      (void)cli_telnet_wait((cli_telnet_ctx_struct_t *)cli->transport.ctx,
-                            (uint32_t)CLI_TRANSPORT_POLL_MS);
+      (void)cli_transport_telnet_wait(telnet_ctx, (uint32_t)CLI_TRANSPORT_POLL_MS);
     }
     rc = cli_session_engine(cli);
     if (rc != CLI_OK) {

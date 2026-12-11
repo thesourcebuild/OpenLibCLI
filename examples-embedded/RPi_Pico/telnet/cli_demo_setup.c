@@ -69,14 +69,14 @@ typedef struct
   uint32_t session_id;
   uint32_t rx_packets;
   uint32_t tx_packets;
-} cli_telnet_app_data_t;
+} demo_app_data_t;
 
-static cli_telnet_app_data_t s_app;
+static demo_app_data_t s_app;
 static cli_struct_t s_cli;
 static cli_cmd_struct_t s_cmd_pool[CLI_MAX_COMMANDS];
 static uint32_t s_session_id = 0;
 
-static cli_telnet_ctx_t s_telnet_ctx;
+static cli_transport_telnet_ctx_t s_telnet_ctx;
 static cli_transport_struct_t s_transport;
 
 /* The client slot. cli_demo_accept() (lwIP background context) only takes a free slot;
@@ -164,12 +164,12 @@ static void cli_demo_session_start(wifi_conn_mgr_t *wifi)
   /* The client may already have gone (reset or closed after connecting): the first engine
    * tick then ends the session. */
   cli_transport_telnet_init(&s_telnet_ctx, &s_transport);
-  cli_transport_telnet_negotiate(&s_telnet_ctx);
+  (void)cli_telnet_negotiate(&s_telnet_ctx.telnet);
 
   cli_init(&s_cli, "Pico", &s_transport, &platform,
            s_cmd_pool, sizeof(s_cmd_pool) / sizeof(s_cmd_pool[0]));
   /* The client's window width (NAWS) goes to the line editor, also after a resize. */
-  cli_transport_telnet_set_session(&s_telnet_ctx, &s_cli);
+  cli_telnet_set_session(&s_telnet_ctx.telnet, &s_cli);
   cli_register_commands(&s_cli, wifi);
 
   cli_set_ansi_supported(&s_cli, true);
@@ -251,7 +251,10 @@ void cli_demo_probe(void)
 {
   if (s_client_state == CLI_DEMO_CLIENT_SESSION)
   {
-    cli_transport_telnet_probe(&s_telnet_ctx);
+    /* A client that still has the connection ignores NOP (RFC 854). One that has dropped it
+     * (it reconnected after an outage) answers the segment with a reset: the transport then
+     * clears the connection and the session ends on its next engine run. */
+    (void)cli_telnet_probe(&s_telnet_ctx.telnet);
   }
 }
 

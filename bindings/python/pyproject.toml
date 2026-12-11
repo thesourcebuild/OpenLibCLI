@@ -42,7 +42,7 @@ version = { file = "version" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-openlibcli = ["py.typed"]
+openlibcli = ["py.typed", "*.pyi"]
 
 [tool.cibuildwheel]
 test-requires = "pytest"

@@ -56,14 +56,14 @@ typedef struct
   uint32_t session_id;
   uint32_t rx_packets;
   uint32_t tx_packets;
-} cli_telnet_app_data_t;
+} demo_app_data_t;
 
-static cli_telnet_app_data_t s_app;
+static demo_app_data_t s_app;
 static cli_struct_t s_cli;
 static cli_cmd_struct_t s_cmd_pool[CLI_MAX_COMMANDS];
 static uint32_t s_session_id = 0;
 
-static cli_telnet_ctx_struct_t s_telnet_ctx;
+static cli_transport_telnet_ctx_t s_telnet_ctx;
 static cli_transport_struct_t s_transport;
 
 static bool s_initialised = false;
@@ -115,12 +115,12 @@ void cli_demo_setup(int client_fd, wifi_conn_mgr_t *wifi)
   platform.now_sec_ctx = NULL;
 
   cli_transport_telnet_init(&s_telnet_ctx, &s_transport, client_fd);
-  cli_transport_telnet_negotiate(&s_telnet_ctx);
+  (void)cli_telnet_negotiate(&s_telnet_ctx.telnet);
 
   cli_init(&s_cli, "ESP32", &s_transport, &platform,
            s_cmd_pool, sizeof(s_cmd_pool) / sizeof(s_cmd_pool[0]));
   /* The client's window width (NAWS) goes to the line editor, also after a resize. */
-  cli_transport_telnet_set_session(&s_telnet_ctx, &s_cli);
+  cli_telnet_set_session(&s_telnet_ctx.telnet, &s_cli);
   cli_register_commands(&s_cli, wifi);
 
   cli_set_ansi_supported(&s_cli, true);
@@ -162,9 +162,7 @@ void cli_demo_poll(void)
 {
   if (s_initialised)
   {
-    cli_telnet_handler(&s_telnet_ctx);
-
-    /* Process CLI engine */
+    /* Process CLI engine (it takes the client's input through the transport) */
     if (cli_session_engine(&s_cli) != CLI_OK)
     {
       cli_demo_shutdown();

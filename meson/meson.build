@@ -40,7 +40,7 @@ endif
 # without exported symbols MSVC produces no import library (as in the top-level build).
 # A bare-metal target (host system 'none' in the cross file) has no shared libraries: there
 # the library is always static, whatever default_library says.
-lib_src = files('src/cli.c', 'src/utils/cli_args_parse.c')
+lib_src = files('src/cli.c', 'src/utils/cli_args_parse.c', 'src/utils/cli_telnet.c')
 lib_inc = include_directories('src')
 if host_machine.system() == 'none'
   openlibcli_lib = static_library(

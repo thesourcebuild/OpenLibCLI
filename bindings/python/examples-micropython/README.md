@@ -6,7 +6,7 @@ folder's files to the board.
 | Folder | Files | Connect with |
 |--------|-------|--------------|
 | [`serial/`](serial) | `openlibcli_serial.py`, `cli_transport_serial.py` | The board's USB serial port (the REPL's): mpremote's terminal, PuTTY, Tera Term, ... at 115200 baud |
-| [`telnet/`](telnet) | `openlibcli_telnet.py`, `cli_transport_telnet.py`, and `wifi_conn_mgr.py` from the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) submodule | `telnet <board address> 2323`, for a Pico W, Pico 2 W or ESP32 board |
+| [`telnet/`](telnet) | `openlibcli_telnet.py`, `cli_transport_telnet.py`, `cli_telnet.py` (the Telnet protocol, from `src/openlibcli`), and `wifi_conn_mgr.py` from the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) submodule | `telnet <board address> 2323`, for a Pico W, Pico 2 W or ESP32 board |
 
 The commands below use [mpremote](https://docs.micropython.org/en/latest/reference/mpremote.html)
 (`pip install mpremote`) and are run from `bindings/python`. With one board plugged in,
@@ -101,12 +101,13 @@ The CLI now runs on the REPL's serial port: type at its `Username:` prompt, not 
 ## 3. Telnet example (WiFi boards)
 
 1. Set `WIFI_SSID` and `WIFI_PASSWORD` in `telnet/openlibcli_telnet.py`. Do not commit them.
-2. Copy the transport and the WiFi manager, and run the example. The manager comes from
-   the git submodule `examples-embedded/libs/wifi_conn_mgr` (clone with
-   `--recurse-submodules`, or run `git submodule update --init`):
+2. Copy the transport, the Telnet protocol it uses (`src/openlibcli/cli_telnet.py`) and the
+   WiFi manager, and run the example. The manager comes from the git submodule
+   `examples-embedded/libs/wifi_conn_mgr` (clone with `--recurse-submodules`, or run
+   `git submodule update --init`):
 
    ```bash
-   mpremote cp examples-micropython/telnet/cli_transport_telnet.py ../../examples-embedded/libs/wifi_conn_mgr/micropython/wifi_conn_mgr.py :
+   mpremote cp examples-micropython/telnet/cli_transport_telnet.py src/openlibcli/cli_telnet.py ../../examples-embedded/libs/wifi_conn_mgr/micropython/wifi_conn_mgr.py :
    mpremote run examples-micropython/telnet/openlibcli_telnet.py
    ```
 

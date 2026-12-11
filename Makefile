@@ -291,7 +291,7 @@ EXAMPLE_CFLAGS := $(CFLAGS) $(EXAMPLE_LIB_DEFS)
 # ---------------------------------------------------------------------------
 #  Library sources → objects
 # ---------------------------------------------------------------------------
-LIB_SRCS := $(SRC_DIR)/cli.c $(SRC_DIR)/utils/cli_args_parse.c
+LIB_SRCS := $(SRC_DIR)/cli.c $(SRC_DIR)/utils/cli_args_parse.c $(SRC_DIR)/utils/cli_telnet.c
 
 LIB_OBJS        := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(LIB_SRCS))
 LIB_SHARED_OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/shared/%.o,$(LIB_SRCS))

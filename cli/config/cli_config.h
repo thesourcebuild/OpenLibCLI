@@ -203,8 +203,9 @@ extern "C" {
 
 #ifndef CLI_TRANSPORT_POLL_MS
 /** Longest wait for input, in milliseconds, between engine calls in the WIN/POSIX example
- *  servers' session loops (cli_telnet_wait(), cli_tcp_wait(), ...); their transports' reads do
- *  not wait. Not applicable to Arduino: Client (and WiFiClient) uses available(). */
+ *  servers' session loops (cli_transport_telnet_wait(), cli_tcp_wait(), ...); their
+ *  transports' reads do not wait. Not applicable to Arduino: Client (and WiFiClient) uses
+ *  available(). */
 #define CLI_TRANSPORT_POLL_MS 1000
 #endif
 

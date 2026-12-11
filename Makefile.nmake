@@ -181,9 +181,10 @@ PIPE_TARGETS = pipe
 
 LIB_OBJS = \
     $(OBJ_DIR)\cli.obj \
-    $(OBJ_DIR)\utils\cli_args_parse.obj
+    $(OBJ_DIR)\utils\cli_args_parse.obj \
+    $(OBJ_DIR)\utils\cli_telnet.obj
 
-SHARED_SRCS = $(SRC_DIR)\cli.c $(SRC_DIR)\utils\cli_args_parse.c
+SHARED_SRCS = $(SRC_DIR)\cli.c $(SRC_DIR)\utils\cli_args_parse.c $(SRC_DIR)\utils\cli_telnet.c
 
 ALL_TARGETS = _dirs
 !IF "$(BUILD_LIB_STATIC)" == "1"
@@ -278,7 +279,8 @@ shared: _dirs $(SHARED_DLL)
 # The import library $(SHARED_IMPLIB) is written by this link step and has no rule of its
 # own, so targets that link it must depend on $(SHARED_DLL): otherwise NMake treats the
 # existing .lib as an up-to-date source and keeps linking a stale library.
-$(SHARED_DLL): $(SHARED_SRCS) $(CLI_HDRS) $(INC_DIR)\utils\cli_args_parse.h
+$(SHARED_DLL): $(SHARED_SRCS) $(CLI_HDRS) $(INC_DIR)\utils\cli_args_parse.h \
+               $(INC_DIR)\utils\cli_telnet.h
     $(CC) $(SHARED_CFLAGS) /LD /Fo$(OBJ_SHARED_DIR)\ \
         $(SHARED_SRCS) \
         /link $(LDFLAGS) /OUT:$@ /IMPLIB:$(SHARED_IMPLIB) $(PLAT_LIBS)
@@ -292,6 +294,10 @@ $(OBJ_DIR)\cli.obj: $(SRC_DIR)\cli.c $(CLI_HDRS) $(INC_DIR)\utils\cli_args_parse
 $(OBJ_DIR)\utils\cli_args_parse.obj: $(SRC_DIR)\utils\cli_args_parse.c \
                               $(INC_DIR)\utils\cli_args_parse.h
     $(CC) $(CFLAGS) /c $(SRC_DIR)\utils\cli_args_parse.c /Fo$@
+
+$(OBJ_DIR)\utils\cli_telnet.obj: $(SRC_DIR)\utils\cli_telnet.c $(CLI_HDRS) \
+                          $(INC_DIR)\utils\cli_telnet.h
+    $(CC) $(CFLAGS) /c $(SRC_DIR)\utils\cli_telnet.c /Fo$@
 
 
 # ---------------------------------------------------------------------------
@@ -317,6 +323,7 @@ telnet: _dirs $(TELNET_BIN)
 
 $(TELNET_BIN): $(EXAMPLE_DIR)\win_linux\telnet\cli_server_telnet.c $(EXAMPLE_DIR)\win_linux\telnet\cli_transport_telnet.c \
     $(EXAMPLE_DIR)\win_linux\telnet\cli_transport_telnet.h $(EXAMPLE_DIR)\win_linux\telnet\cli_server_telnet.h \
+    $(INC_DIR)\utils\cli_telnet.h \
     $(DEMO_HDRS) $(DEMO_OBJ) $(LIB_DEP) $(LINK_STAMP)
     $(CC) $(EXAMPLE_CFLAGS) /Fo$(EX_OBJ_DIR)\ $(EXAMPLE_DIR)\win_linux\telnet\cli_server_telnet.c \
         $(EXAMPLE_DIR)\win_linux\telnet\cli_transport_telnet.c \

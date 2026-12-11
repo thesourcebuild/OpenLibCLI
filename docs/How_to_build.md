@@ -41,7 +41,7 @@ Download a `OpenLibCLI-<version>-src` package from Releases.
 
 Copy `cli/` into your project and include the source files in your build:
 
-- Add `cli/cli.c` and `cli/utils/cli_args_parse.c` to your compile targets.
+- Add `cli/cli.c` and `cli/utils/cli_args_parse.c` to your compile targets, and `cli/utils/cli_telnet.c` (the Telnet protocol) for a Telnet transport.
 - Add `cli/` to your include path.
 - Optionally pick `cli/config/cli_config.h` (desktop) or `cli/config/cli_embedded_config.h` for (AVR, ARM, RISC-V etc.) then copy and rename to `cli/config/cli_config.h`.
 
