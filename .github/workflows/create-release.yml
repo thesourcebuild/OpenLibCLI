@@ -1,0 +1,94 @@
+name: Create Release Packages
+
+# Called by workflow-release.yml when a tag v<version> is pushed. It can also be started by
+# hand (workflow_dispatch) on any branch to try the packages: a run that isn't on a tag
+# builds and uploads them as an artifact, and publishes nothing.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ── 1. The packages, made by scripts/package-helpers (the POSIX twins of the .ps1) ──
+  packages:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # A stale Arduino library copy fails the release
+      - name: Check the Arduino library copy
+        run: python scripts/diagnostics/check_arduino_sync.py
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(tr -d '[:space:]' < version)" >> "$GITHUB_OUTPUT"
+
+      # The meson wrap points at the tag v<version>, so the two must agree
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match the version file (v$VERSION)"
+            exit 1
+          fi
+
+      - name: Build the packages
+        run: ./scripts/package-helpers/package_all.sh
+
+      # Python's zipfile, which the release runs and WSL can run the same way
+      - name: Zip the packages
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cd install
+          for kind in src cmake meson; do
+            python -m zipfile -c "OpenLibCLI-$VERSION-$kind.zip" "OpenLibCLI-$VERSION-$kind/"
+          done
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenLibCLI-${{ steps.version.outputs.version }}-packages
+          path: |
+            install/OpenLibCLI-${{ steps.version.outputs.version }}-src.zip
+            install/OpenLibCLI-${{ steps.version.outputs.version }}-cmake.zip
+            install/OpenLibCLI-${{ steps.version.outputs.version }}-meson.zip
+            install/wrap/OpenLibCLI.wrap
+          if-no-files-found: error
+
+  # ── 2. The GitHub Release, only for a tag ──────────────────────────────────────
+  release:
+    needs: packages
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write          # creates the release
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@v4
+        with:
+          name: OpenLibCLI-${{ needs.packages.outputs.version }}-packages
+          path: ./release-artifacts
+
+      - name: Create the GitHub Release with the packages
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            ./release-artifacts/OpenLibCLI-${{ needs.packages.outputs.version }}-src.zip
+            ./release-artifacts/OpenLibCLI-${{ needs.packages.outputs.version }}-cmake.zip
+            ./release-artifacts/OpenLibCLI-${{ needs.packages.outputs.version }}-meson.zip
+            ./release-artifacts/wrap/OpenLibCLI.wrap

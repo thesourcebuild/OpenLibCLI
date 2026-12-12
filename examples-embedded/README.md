@@ -2,7 +2,7 @@
 
 Embedded platform demos for [OpenLibCLI](../README.md) — a modern, pure-C99, 100% static-allocation CLI engine for desktop and embedded systems.
 
-The ESP32, RPi Pico and STM32 projects build the engine from this repository's [`cli/`](../cli). The Arduino library carries its own copy in `Arduino/OpenLibCLI/src/`, kept in sync by `create-pkg.ps1`, so it can be installed on its own.
+The ESP32, RPi Pico and STM32 projects build the engine from this repository's [`cli/`](../cli). The Arduino library carries its own copy in `Arduino/OpenLibCLI/src/`, kept in sync by [`scripts/package-helpers/sync_arduino_lib.ps1`](../scripts/package-helpers/sync_arduino_lib.ps1) (or `.sh`), so it can be installed on its own. Run it before committing a change to `cli/`, the `version` file or the WiFi connection manager; [`scripts/diagnostics/check_arduino_sync.py`](../scripts/diagnostics/check_arduino_sync.py) tells whether the copy is current.
 
 The Telnet demos keep their WiFi connection with [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr), a separate library in `libs/wifi_conn_mgr` (a git submodule); `show wifi` comes from [`libs/wifi_conn_mgr_cli`](libs/wifi_conn_mgr_cli). Clone with `git clone --recurse-submodules`, or run `git submodule update --init` in an existing clone. A **Download ZIP** of this repository doesn't include the submodule: the Telnet demos need `libs/wifi_conn_mgr` fetched separately.
 
@@ -28,7 +28,7 @@ The Telnet demos keep their WiFi connection with [wifi_conn_mgr](https://github.
 Two example sketches packaged as a proper Arduino library:
 
 - **`examples/serial/`** — CLI over Arduino Serial (UART) at 115200 baud
-- **`examples/telnet/`** — CLI over WiFi Telnet (port 2323) with IAC negotiation, on an ESP32 (Arduino ESP32 core 3.0 or later), a Pico W / Pico 2 W (arduino-pico) or an UNO R4 WiFi. The WiFi connection is kept by [`libs/wifi_conn_mgr`](libs/wifi_conn_mgr) (copied into the sketch's `src/wifi_conn_mgr/` by `create-pkg.ps1`, with `show wifi`): retries back off from 1 s to 30 s with jitter, repeated failures restart the radio, and `show wifi` shows the state, the last failure with a hint, and the counters.
+- **`examples/telnet/`** — CLI over WiFi Telnet (port 2323) with IAC negotiation, on an ESP32 (Arduino ESP32 core 3.0 or later), a Pico W / Pico 2 W (arduino-pico) or an UNO R4 WiFi. The WiFi connection is kept by [`libs/wifi_conn_mgr`](libs/wifi_conn_mgr) (copied into the sketch's `src/wifi_conn_mgr/` by `sync_arduino_lib.ps1`, with `show wifi`): retries back off from 1 s to 30 s with jitter, repeated failures restart the radio, and `show wifi` shows the state, the last failure with a hint, and the counters.
 
 Commands: `exit`, `help`, `history`, `clear`, `show version`, `led <on|off>`, `reboot`, `calc` submenu, `arith` sub-submenu, `add <a> <b>`, `sub <a> <b>`. Features: banner/MOTD, auth (admin/admin, enable secret), idle timeout, tab-completion, ANSI support toggle.
 

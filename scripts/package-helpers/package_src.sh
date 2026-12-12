@@ -18,6 +18,6 @@ rm -rf "$INSTALL_DIR"
 mkdir -p "$INSTALL_DIR"
 
 cp -r cli "$INSTALL_DIR/"
-cp LICENSE README.md version "$INSTALL_DIR/" 2>/dev/null || true
+cp LICENSE README.md version "$INSTALL_DIR/"
 
 echo "Source package ready at $(pwd)/$INSTALL_DIR"

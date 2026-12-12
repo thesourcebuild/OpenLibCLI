@@ -1,13 +1,37 @@
 # Diagnostics
 
-Tools that measure what OpenLibCLI costs on a small MCU. They are not part of the
-library or of any build; run them by hand after a change that may affect RAM or flash.
+Tools that check the repository or measure what OpenLibCLI costs on a small MCU. They are
+not part of the library or of any build. Run the AVR tools by hand after a change that may
+affect RAM or flash; CI runs `check_arduino_sync.py` on every push.
 
 | File | Purpose |
 | --- | --- |
 | `avr_mem_stats.ps1` | Builds a minimal AVR serial firmware and reports its RAM and flash use |
 | `avr_size_probe.c` | Holds one object of each library type, so `avr-nm` shows their sizes |
 | `cli_serial.c`, `cli_serial.h` | Serial CLI application linked by `avr_mem_stats.ps1` (setup, poll, shutdown) |
+| `check_arduino_sync.py` | Checks that the Arduino library's copies (its `src/`, the Telnet sketch's `src/`) and every version record match their sources |
+
+## check_arduino_sync.py
+
+Requirements: Python 3. No arguments:
+
+```sh
+python scripts/diagnostics/check_arduino_sync.py
+```
+
+It compares, after line-ending normalisation:
+
+- `examples-embedded/Arduino/OpenLibCLI/src/` with `cli/`, where `config/cli_config.h` must
+  be `cli/config/cli_embedded_config.h` and `config/cli_embedded_config.h` must be absent
+  (the config swap);
+- the Telnet sketch's `src/` with the `wifi_conn_mgr` submodule's `src/` and the two
+  `libs/wifi_conn_mgr_cli` files, and nothing else;
+- `cli/cli_version.h`, the root `library.properties`, and the Arduino library's
+  `library.properties` and `library.json` with the `version` file.
+
+It lists every difference and exits with 1, or prints "in sync" and exits with 0. CI runs
+it on every push. `scripts/package-helpers/sync_arduino_lib.ps1` (or `.sh`) makes the copies
+and ends by running it.
 
 ## avr_mem_stats.ps1
 

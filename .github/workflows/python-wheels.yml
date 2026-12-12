@@ -1,0 +1,83 @@
+name: Python wheels
+
+# The Python bindings (bindings/python) compile the engine from cli/, so a change to either
+# rebuilds them.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "bindings/python/**"
+      - "cli/**"
+      - "version"
+      - ".github/workflows/python-wheels.yml"
+  pull_request:
+    paths:
+      - "bindings/python/**"
+      - "cli/**"
+      - "version"
+      - ".github/workflows/python-wheels.yml"
+  # A tag push builds the wheels through workflow-release.yml. (A "release: published"
+  # trigger never fires there: GitHub starts no workflow from a release that a workflow's
+  # GITHUB_TOKEN created.)
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build_wheels:
+    name: Build wheels on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # One py3-none wheel per platform (the library is loaded with ctypes): cibuildwheel
+      # builds it once and tests it on every Python it selects (requires-python >= 3.9).
+      # Tests: [tool.cibuildwheel] in bindings/python/pyproject.toml.
+      - name: Build wheels
+        uses: pypa/cibuildwheel@v4.3.5
+        with:
+          package-dir: bindings/python
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cibuildwheel-wheels-${{ matrix.os }}-${{ strategy.job-index }}
+          path: ./wheelhouse/*.whl
+
+  build_sdist:
+    name: Build source distribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # setup.py puts the engine from cli/ into the sdist (engine/)
+      - name: Build sdist
+        run: pipx run build --sdist bindings/python
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cibuildwheel-sdist
+          path: bindings/python/dist/*.tar.gz
+
+  # upload_pypi:
+  #   needs: [build_wheels, build_sdist]
+  #   runs-on: ubuntu-latest
+  #   environment: pypi
+  #   permissions:
+  #     id-token: write
+  #   if: github.event_name == 'release' && github.event.action == 'published'
+  #   steps:
+  #     - uses: actions/download-artifact@v4
+  #       with:
+  #         pattern: cibuildwheel-*
+  #         merge-multiple: true
+  #         path: dist
+
+  #     - name: Publish package distributions to PyPI
+  #       uses: pypa/gh-action-pypi-publish@release/v1

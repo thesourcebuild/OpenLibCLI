@@ -52,7 +52,8 @@
 
 #include "cli_transport_telnet.hpp"
 
-/* The WiFi connection manager (a copy of libs/wifi_conn_mgr, made by create-pkg.ps1). */
+/* The WiFi connection manager (a copy of libs/wifi_conn_mgr, made by
+ * scripts/package-helpers/sync_arduino_lib.ps1). */
 #include "src/wifi_conn_mgr/wifi_conn_mgr.h"
 #include "src/wifi_conn_mgr/wifi_conn_mgr_cli.h"
 #include "src/wifi_conn_mgr/wifi_conn_mgr_arduino.h"

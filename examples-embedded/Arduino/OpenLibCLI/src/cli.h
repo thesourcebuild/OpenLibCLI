@@ -34,9 +34,11 @@
  *                    CLI_PRIV_UNPRIVILEGED,
  *                    CLI_MODE_ANY, "Show version");
  *
- *   cli_telnet_ctx_struct_t tctx;
- *   cli_transport_struct_t  tp;
- *   cli_telnet_init(&tctx, &tp, client_fd);
+ *   // The desktop Telnet transport (examples/win_linux/telnet) on an accepted socket.
+ *   cli_transport_telnet_ctx_t tctx;
+ *   cli_transport_struct_t     tp;
+ *   cli_transport_telnet_init(&tctx, &tp, client_fd);
+ *   (void)cli_telnet_negotiate(&tctx.telnet);
  *
  *   cli_init(&s_cli, "router", &tp, NULL, s_cmd_pool, CLI_MAX_COMMANDS);
  *   cli_add_builtin_cmds(&s_cli);

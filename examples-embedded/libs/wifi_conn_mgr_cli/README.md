@@ -14,8 +14,9 @@ cli_cmd_handle_t show = cli_register_command(cli, CLI_CMD_ROOT, "show", NULL, CL
 (void)wifi_conn_mgr_cli_register(cli, show, &wifi);
 ```
 
-The Arduino Telnet sketch compiles a copy, made by `create-pkg.ps1` with the library's
-sources in the sketch's `src/wifi_conn_mgr/`. Edit here, never the copy.
+The Arduino Telnet sketch compiles a copy, made by
+`scripts/package-helpers/sync_arduino_lib.ps1` with the library's sources in the sketch's
+`src/wifi_conn_mgr/`. Edit here, never the copy.
 
 ## Host test
 

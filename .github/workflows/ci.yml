@@ -1,0 +1,45 @@
+name: CI
+
+# The library builds on Ubuntu and Windows, and the Arduino library's copy is checked. No
+# tests run here: BUILD_TESTING is off by default (CMakeLists.txt). A tag push runs this
+# through workflow-release.yml, so only branch pushes start it directly.
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      # The check compares the Telnet sketch's copy with the wifi_conn_mgr submodule
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Before CMake: the build regenerates cli/cli_version.h, which would hide a stale
+      # tracked header
+      - name: Check the Arduino library copy
+        run: python scripts/diagnostics/check_arduino_sync.py
+
+      - name: Configure (CMake)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release

@@ -45,9 +45,9 @@ sed "s/@OPENLIBCLI_VERSION@/$VERSION/" cmake/openlibcli-src-config-version.cmake
 mkdir -p "$INSTALL_DIR/examples/shared"
 mkdir -p "$INSTALL_DIR/examples/win_linux/serial"
 mkdir -p "$INSTALL_DIR/examples/win_linux/telnet"
-cp examples/shared/* "$INSTALL_DIR/examples/shared/" 2>/dev/null || true
-cp examples/win_linux/serial/* "$INSTALL_DIR/examples/win_linux/serial/" 2>/dev/null || true
-cp examples/win_linux/telnet/* "$INSTALL_DIR/examples/win_linux/telnet/" 2>/dev/null || true
+cp examples/shared/* "$INSTALL_DIR/examples/shared/"
+cp examples/win_linux/serial/* "$INSTALL_DIR/examples/win_linux/serial/"
+cp examples/win_linux/telnet/* "$INSTALL_DIR/examples/win_linux/telnet/"
 
 cat > "$INSTALL_DIR/examples/CMakeLists.txt" << 'EXCFG'
 cmake_minimum_required(VERSION 3.14)
@@ -72,7 +72,7 @@ add_executable(cli_server_telnet
 target_link_libraries(cli_server_telnet PRIVATE OpenLibCLI::OpenLibCLI)
 EXCFG
 
-cp LICENSE README.md version "$INSTALL_DIR/" 2>/dev/null || true
+cp LICENSE README.md version "$INSTALL_DIR/"
 
 echo "CMake source package ready at $(pwd)/$INSTALL_DIR"
 echo ""
