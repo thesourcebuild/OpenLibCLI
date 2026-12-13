@@ -25,6 +25,7 @@
 #define OTELNET_ST_VERB   2U /**< WILL / WONT / DO / DONT received: the option comes next. */
 #define OTELNET_ST_SB     3U /**< Inside a subnegotiation. */
 #define OTELNET_ST_SB_IAC 4U /**< IAC inside a subnegotiation. */
+#define OTELNET_ST_CR     5U /**< CR received with text input on: LF or NUL may follow. */
 
 /*=======================================================================================
  * Private Variables
@@ -42,6 +43,7 @@ static const char *const s_warning_names[] = {
 
 static void otelnet_begin_call(otelnet_t *t);
 static void otelnet_receive(otelnet_t *t);
+static bool otelnet_decode_next(otelnet_t *t, uint8_t *out);
 static bool otelnet_process_byte(otelnet_t *t, uint8_t byte, uint8_t *out);
 static bool otelnet_command(otelnet_t *t, uint8_t byte, uint8_t *out);
 static void otelnet_command_event(otelnet_t *t, uint8_t cmd);
@@ -132,7 +134,7 @@ int32_t otelnet_available(otelnet_t *t) {
       if (t->rx_pos < t->rx_len) {
         uint8_t out = 0U;
 
-        if (otelnet_process_byte(t, t->mem.rx[t->rx_pos++], &out)) {
+        if (otelnet_decode_next(t, &out)) {
           t->data = (int16_t)out;
           stop = true;
         }
@@ -184,10 +186,10 @@ int32_t otelnet_read_into(otelnet_t *t, uint8_t *buf, size_t n) {
         if (count > 0U && t->state == OTELNET_ST_DATA &&
             t->mem.rx[t->rx_pos] == OTELNET_CMD_IAC && !otelnet_is_data_ahead(t)) {
           stop = true;
-        } else if (otelnet_process_byte(t, t->mem.rx[t->rx_pos++], &out)) {
+        } else if (otelnet_decode_next(t, &out)) {
           buf[count++] = out;
         } else {
-          /* A control byte or a dropped NUL. */
+          /* A control byte, a dropped NUL or a CR held for the byte after it. */
         }
       } else if (!t->received) {
         otelnet_receive(t);
@@ -213,6 +215,37 @@ int32_t otelnet_write(otelnet_t *t, const uint8_t *buf, size_t len) {
 
     otelnet_i_msg_begin(&m, t, false);
     otelnet_put_data(&m, buf, len);
+    otelnet_tx_send(&m);
+    if (m.ok) {
+      rc = (int32_t)len;
+    }
+  }
+
+  return rc;
+}
+
+int32_t otelnet_write_text(otelnet_t *t, const uint8_t *buf, size_t len) {
+  static const uint8_t cr_lf[2] = {OTELNET_NVT_CR, OTELNET_NVT_LF};
+  int32_t rc = OTELNET_ERR;
+
+  if (t != NULL && (buf != NULL || len == 0U) && !t->ended) {
+    otelnet_msg_t m;
+    size_t start = 0U;
+
+    otelnet_i_msg_begin(&m, t, false);
+    /* The text in pieces, each up to a LF that no CR comes before: the piece as data, then
+     * CR LF for that LF. A piece never ends in a CR that a LF follows (that LF isn't one of
+     * these), so its CRs go out as they would in the whole text. */
+    for (size_t i = 0U; i < len && m.ok; i++) {
+      if (buf[i] == OTELNET_NVT_LF && (i == 0U || buf[i - 1U] != OTELNET_NVT_CR)) {
+        otelnet_put_data(&m, &buf[start], i - start);
+        otelnet_tx_put(&m, cr_lf, 2U);
+        start = i + 1U;
+      }
+    }
+    if (m.ok && start < len) {
+      otelnet_put_data(&m, &buf[start], len - start);
+    }
     otelnet_tx_send(&m);
     if (m.ok) {
       rc = (int32_t)len;
@@ -361,6 +394,18 @@ void otelnet_set_sb_give_up(otelnet_t *t, size_t n) {
 void otelnet_set_sb_while_asked(otelnet_t *t, bool on) {
   if (t != NULL) {
     t->sb_while_asked = on;
+  }
+}
+
+void otelnet_set_text_input(otelnet_t *t, bool on) {
+  if (t != NULL) {
+    t->text_input = on;
+    if (!on && t->state == OTELNET_ST_CR) {
+      /* The CR held for the byte after it is the data byte waiting now: while one is held,
+       * none is (the decoder stops at a data byte, and a CR held gives none). */
+      t->state = OTELNET_ST_DATA;
+      t->data = (int16_t)OTELNET_NVT_CR;
+    }
   }
 }
 
@@ -653,7 +698,8 @@ static void otelnet_write_run(otelnet_msg_t *m, const uint8_t *buf, size_t len) 
 
 /**
  * @brief Data into a message: 0xFF doubled, and while our BINARY is off a CR that no LF
- *        follows within @p buf as CR NUL (RFC 854). otelnet_write() and the AYT answer.
+ *        follows within @p buf as CR NUL (RFC 854). otelnet_write(), otelnet_write_text()
+ *        and the AYT answer.
  */
 static void otelnet_put_data(otelnet_msg_t *m, const uint8_t *buf, size_t len) {
   static const uint8_t iac_escaped[2] = {OTELNET_CMD_IAC, OTELNET_CMD_IAC};
@@ -765,6 +811,32 @@ static bool otelnet_sb_take(otelnet_t *t, otelnet_slot_t *slot, bool local) {
 }
 
 /**
+ * @brief The next raw byte through the parser (there is one). A CR held for text input that
+ *        neither LF nor NUL follows comes out alone first, and the byte is left to decode
+ *        next: RFC 854 allows only those two after CR, and from a peer that breaks the rule
+ *        both bytes still come through, in order.
+ *
+ * @param[out] out  Receives the data byte, when there is one.
+ *
+ * @return @c true when a data byte was stored in @p out.
+ */
+static bool otelnet_decode_next(otelnet_t *t, uint8_t *out) {
+  uint8_t byte = t->mem.rx[t->rx_pos];
+  bool stored = false;
+
+  if (t->state == OTELNET_ST_CR && byte != OTELNET_NVT_LF && byte != OTELNET_NVT_NUL) {
+    t->state = OTELNET_ST_DATA;
+    *out = OTELNET_NVT_CR;
+    stored = true;
+  } else {
+    t->rx_pos++;
+    stored = otelnet_process_byte(t, byte, out);
+  }
+
+  return stored;
+}
+
+/**
  * @brief One raw byte through the parser.
  *
  * @param[out] out  Receives the data byte, when there is one.
@@ -778,6 +850,9 @@ static bool otelnet_process_byte(otelnet_t *t, uint8_t byte, uint8_t *out) {
   case OTELNET_ST_DATA:
     if (byte == OTELNET_CMD_IAC) {
       t->state = OTELNET_ST_IAC;
+    } else if (byte == OTELNET_NVT_CR && t->text_input && !t->bin_rx) {
+      /* Held: the byte after it says what it is (otelnet_set_text_input()). */
+      t->state = OTELNET_ST_CR;
     } else if (byte != OTELNET_NVT_NUL || t->bin_rx) {
       *out = byte;
       stored = true;
@@ -821,6 +896,14 @@ static bool otelnet_process_byte(otelnet_t *t, uint8_t byte, uint8_t *out) {
       }
       stored = otelnet_command(t, byte, out);
     }
+    break;
+
+  case OTELNET_ST_CR:
+    /* LF or NUL (otelnet_decode_next() takes any other byte after a CR alone): CR LF is a
+     * new line, read as LF; CR NUL is a carriage return alone, read as CR. */
+    t->state = OTELNET_ST_DATA;
+    *out = (byte == OTELNET_NVT_LF) ? OTELNET_NVT_LF : OTELNET_NVT_CR;
+    stored = true;
     break;
 
   default:

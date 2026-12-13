@@ -310,6 +310,7 @@ struct otelnet_s {
   bool in_handler;            /**< The handler is running. */
   bool ended;                 /**< otelnet_end() was called, or the connection is gone. */
   bool sb_while_asked;        /**< otelnet_set_sb_while_asked(): BSD's subnegotiation rule. */
+  bool text_input;            /**< otelnet_set_text_input(): CR LF read as LF. */
   size_t tx_len;              /**< Output bytes gathered in tx (0 between calls). */
   uint8_t tx[OTELNET_MSG_BUF]; /**< The output being gathered for one send. */
 };
@@ -391,6 +392,19 @@ int32_t otelnet_read_into(otelnet_t *t, uint8_t *buf, size_t n);
  */
 int32_t otelnet_write(otelnet_t *t, const uint8_t *buf, size_t len);
 
+/**
+ * @brief Send text: as @c otelnet_write(), and a LF that no CR comes before within this
+ *        write goes out as CR LF, the Telnet end of line, so a C string's newline starts a
+ *        new line on the peer's terminal. Never flushes.
+ *
+ * The LF is turned into CR LF whether our BINARY is on or off: a terminal needs both to start
+ * a new line either way. A CR LF already in @p buf stays as it is. Raw bytes, with no LF
+ * turned into anything, go through @c otelnet_write().
+ *
+ * @return @p len, or @c OTELNET_ERR.
+ */
+int32_t otelnet_write_text(otelnet_t *t, const uint8_t *buf, size_t len);
+
 /** @brief Push out the port's queued output. @return @c OTELNET_OK or @c OTELNET_ERR. */
 int8_t otelnet_flush(otelnet_t *t);
 
@@ -470,6 +484,24 @@ void otelnet_set_sb_give_up(otelnet_t *t, size_t n);
  * need the side on.
  */
 void otelnet_set_sb_while_asked(otelnet_t *t, bool on);
+
+/**
+ * @brief Choose how the end of a line is read while the peer's BINARY is off.
+ *
+ * Off (the default): CR LF is read as the two bytes CR LF, and CR NUL as CR (NUL is a
+ * no-operation in RFC 854, so it is never read).
+ *
+ * On: CR LF is read as LF (a C string's newline), and CR NUL as CR, so a line ends in one
+ * byte and the application needs no state for the LF after a CR. A CR is held
+ * until the byte after it comes, as that byte says which it was: a CR that ends the received
+ * bytes is read once more bytes come. A CR followed by anything else, which RFC 854 doesn't
+ * allow, is read as CR and that byte. While the peer's BINARY is on, every byte is read as it
+ * is, as with this off.
+ *
+ * Turning it off while a CR is held makes that CR the data byte waiting for
+ * @c otelnet_read() or @c otelnet_read_into().
+ */
+void otelnet_set_text_input(otelnet_t *t, bool on);
 
 /** @brief A warning code's name ("SB_TOO_LONG", ...), or @c OTELNET_UNASSIGNED. */
 const char *otelnet_warning_name(uint8_t code);
