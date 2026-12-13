@@ -310,7 +310,8 @@ struct otelnet_s {
   bool in_handler;            /**< The handler is running. */
   bool ended;                 /**< otelnet_end() was called, or the connection is gone. */
   bool sb_while_asked;        /**< otelnet_set_sb_while_asked(): BSD's subnegotiation rule. */
-  bool text_input;            /**< otelnet_set_text_input(): CR LF read as LF. */
+  bool text_input;            /**< otelnet_set_text_input(): each end of line read as LF. */
+  bool after_cr;              /**< Text input: the last data byte was a CR (read as LF). */
   size_t tx_len;              /**< Output bytes gathered in tx (0 between calls). */
   uint8_t tx[OTELNET_MSG_BUF]; /**< The output being gathered for one send. */
 };
@@ -486,20 +487,23 @@ void otelnet_set_sb_give_up(otelnet_t *t, size_t n);
 void otelnet_set_sb_while_asked(otelnet_t *t, bool on);
 
 /**
- * @brief Choose how the end of a line is read while the peer's BINARY is off.
+ * @brief Choose how the peer's data is read: as bytes (off, the default), or as text read in
+ *        lines (on).
  *
- * Off (the default): CR LF is read as the two bytes CR LF, and CR NUL as CR (NUL is a
- * no-operation in RFC 854, so it is never read).
+ * Off: each data byte as it comes. While the peer's BINARY is off CR LF stays CR LF, and CR
+ * NUL is read as CR (NUL is a no-operation in RFC 854).
  *
- * On: CR LF is read as LF (a C string's newline), and CR NUL as CR, so a line ends in one
- * byte and the application needs no state for the LF after a CR. A CR is held
- * until the byte after it comes, as that byte says which it was: a CR that ends the received
- * bytes is read once more bytes come. A CR followed by anything else, which RFC 854 doesn't
- * allow, is read as CR and that byte. While the peer's BINARY is on, every byte is read as it
- * is, as with this off.
+ * On: each end of line is read as one LF, a C string's newline, at once, whatever the peer
+ * sends for it: CR LF or CR NUL (RFC 854), or a CR or a LF alone (clients with BINARY on, and
+ * clients that break the rule). A CR is read as LF when it comes, and the LF right after it,
+ * the rest of a CR LF, is dropped. NUL is dropped: text has none, and in CR NUL it only marks
+ * the CR as a CR alone. A line ends in one byte, and nothing waits for the byte after a CR,
+ * so a client's Enter is seen when it comes.
  *
- * Turning it off while a CR is held makes that CR the data byte waiting for
- * @c otelnet_read() or @c otelnet_read_into().
+ * It applies with the peer's BINARY on too: BINARY makes the stream 8-bit clean, and text in
+ * it still ends its lines so. Leave it off for data that isn't text (a COM-PORT bridge, a
+ * file), and in a client that shows the server's output on a terminal, which needs a CR LF
+ * and a CR alone as they are.
  */
 void otelnet_set_text_input(otelnet_t *t, bool on);
 
