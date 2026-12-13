@@ -11,12 +11,13 @@ Steps, each only when the previous ones succeeded:
    the version file.
 2. The checks that need nothing written: the version file's format, cli/cli_version.h,
    one version field each in the Arduino library's library.properties and library.json,
-   and the wifi_conn_mgr submodule being checked out.
+   and the wifi_conn_mgr and opentelnet submodules being checked out.
 3. examples-embedded/Arduino/OpenLibCLI/src mirrors cli/ with the config swap (the
    embedded configuration as config/cli_config.h).
 4. The Arduino library's library.properties and library.json get the version (only the
    version is rewritten; every other byte is kept).
-5. The Telnet sketch's src/ mirrors the WiFi connection manager.
+5. The Telnet sketch's src/ mirrors the WiFi connection manager, and OpenTelnet with the
+   Telnet transport (libs/cli_transport_telnet).
 6. <libraries folder>/OpenLibCLI mirrors the Arduino library.
 7. scripts/diagnostics/check_arduino_sync.py.
 
@@ -141,12 +142,13 @@ def preflight():
     if header != version:
         raise SyncError(f"cli/cli_version.h is {header}, the version file {version}")
     updates = planned_version_updates(version)
-    needed = [os.path.join(layout.WIFI_MGR_SRC, "wifi_conn_mgr.h")]
+    needed = [probe for _name, probe in layout.SKETCH_SUBMODULES]
     needed.extend(os.path.join(layout.WIFI_MGR_CLI, n) for n in layout.WIFI_MGR_CLI_FILES)
+    needed.extend(os.path.join(layout.TELNET_ADAPTER, n) for n in layout.TELNET_ADAPTER_FILES)
     missing = [p for p in needed if not os.path.isfile(p)]
     if missing:
         raise SyncError("missing: " + ", ".join(os.path.relpath(p, PROJECT_ROOT) for p in missing)
-                        + " (for the submodule: git submodule update --init)")
+                        + " (for a submodule: git submodule update --init)")
     return version, updates
 
 

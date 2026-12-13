@@ -1,3 +1,7 @@
+# Your network: copy wifi_credentials.example.h / .example.py to these (never committed)
+wifi_credentials.h
+wifi_credentials.py
+
 # Build directories
 build/
 bin/

@@ -42,7 +42,7 @@ version = { file = "version" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-openlibcli = ["py.typed", "*.pyi"]
+openlibcli = ["py.typed"]
 
 [tool.cibuildwheel]
 test-requires = "pytest"
@@ -58,5 +58,8 @@ search-path = [
     "examples/linux/unix_socket",
     "examples-micropython/serial",
     "examples-micropython/telnet",
-    "tests"
+    "tests",
+    # OpenTelnet (the repository's libs/opentelnet, a git submodule): the Telnet examples' otelnet
+    "../../libs/opentelnet/python",
+    "../../libs/opentelnet/micropython"
 ]

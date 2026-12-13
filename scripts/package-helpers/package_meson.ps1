@@ -7,6 +7,7 @@
 #     include/OpenLibCLI/            <- public headers (config/, utils/)
 #     src/                           <- library source tree
 #     examples/                      <- serial + telnet examples
+#     examples/libs/                 <- the Telnet example's OpenTelnet and adapter
 #     LICENSE, README.md, version
 
 # Any failed step (e.g. a Copy-Item) must end the script with an error, not be skipped.
@@ -15,6 +16,9 @@ $ErrorActionPreference = 'Stop'
 pushd $PSScriptRoot/../..
 
 try {
+    if (-not (Test-Path "libs/opentelnet/src/otelnet_core.c")) {
+        throw "OpenTelnet (the git submodule libs/opentelnet) is missing: run git submodule update --init"
+    }
     $VERSION = (Get-Content ./version).Trim()
     $PKG_NAME = "OpenLibCLI-$VERSION-meson"
     $INSTALL_DIR = "install/$PKG_NAME"
@@ -45,6 +49,18 @@ try {
     Copy-Item -Path "examples/shared/*" -Destination "$INSTALL_DIR/examples/shared/" -Force
     Copy-Item -Path "examples/win_linux/serial/*" -Destination "$INSTALL_DIR/examples/win_linux/serial/" -Force
     Copy-Item -Path "examples/win_linux/telnet/*" -Destination "$INSTALL_DIR/examples/win_linux/telnet/" -Force
+
+    # The Telnet example's OpenTelnet (the protocol, the socket port, its LICENSE) and
+    # OpenLibCLI's adapter to it, laid out as in the repository
+    $otelnet = "$INSTALL_DIR/examples/libs/opentelnet"
+    $adapter = "$INSTALL_DIR/examples/libs/cli_transport_telnet"
+    New-Item -ItemType Directory -Path "$otelnet/src", "$otelnet/ports/socket", $adapter -Force | Out-Null
+    Copy-Item -Path "libs/opentelnet/src/*.c", "libs/opentelnet/src/*.h" -Destination "$otelnet/src/"
+    Copy-Item -Path "libs/opentelnet/ports/socket/otelnet_socket.c", "libs/opentelnet/ports/socket/otelnet_socket.h" `
+        -Destination "$otelnet/ports/socket/"
+    Copy-Item -Path "libs/opentelnet/LICENSE" -Destination "$otelnet/"
+    Copy-Item -Path "libs/cli_transport_telnet/cli_transport_telnet.c", "libs/cli_transport_telnet/cli_transport_telnet.h" `
+        -Destination "$adapter/"
 
     # Copy version, LICENSE, README
     Copy-Item version   $INSTALL_DIR

@@ -1,14 +1,19 @@
 """
 Telnet server transport.
 
-Wraps an accepted TCP socket. The Telnet protocol (option negotiation, RFC 854 and RFC 1143;
-the decoded input; 0xFF escaped in the output; the client's window width, NAWS, RFC 1073) is
-openlibcli.cli_telnet: this transport gives it the socket's I/O. The window width is passed
-to the session (``set_session()``).
+OpenTelnet (the otelnet package, the repository's libs/opentelnet/python) does the Telnet
+protocol, and its CPython port the socket: listening, accepting, the socket options and the
+send deadline. This transport makes the connection the session's transport, with OpenLibCLI's
+settings (as libs/cli_transport_telnet does in C): Are You There is answered with a bell,
+Erase Character and Erase Line become the line editor's Backspace (0x08) and Ctrl-U (0x15), and
+a subnegotiation that never ends is given up after SB_SIZE bytes. The client's window width
+(NAWS) is passed to the session (``set_session()``): once per read, after the input the client
+sent before it has been read; a width of 0 (unknown) is not used.
 
 Input is decoded without waiting; the session loop waits for it with ``wait()``::
 
-    transport = TelnetTransport(client)
+    conn = listener.accept(1.0)                # otelnet.port_cpython
+    transport = TelnetTransport(conn)
     session = cli.Session("router", transport, cmd_pool_size=256)
     transport.set_session(session)
     # ... add commands
@@ -24,138 +29,100 @@ Input is decoded without waiting; the session loop waits for it with ``wait()``:
 
 from __future__ import annotations
 
-import selectors
-import socket
-import sys
 import weakref
 from typing import TYPE_CHECKING
 
-from openlibcli import cli_telnet
+from otelnet import core
+from otelnet.server import Server
 from openlibcli.transports import BaseTransport, TRANSPORT_TELNET
 
 if TYPE_CHECKING:
     import openlibcli as cli
+    from otelnet.port_cpython import Connection
 
-# A send that makes no progress for this long fails: a client that never reads its output
-# must not block the single-threaded server forever.
-SEND_TIMEOUT = 5.0
+# Bytes taken from the connection per receive (the C transport's CLI_TELNET_RX_SIZE)
+RX_SIZE = 256
 
-# Dead-client detection (TCP keepalive): a client that sends nothing for KEEPALIVE_IDLE
-# seconds is probed; when KEEPALIVE_COUNT probes, sent KEEPALIVE_INTERVAL seconds apart, go
-# unanswered (powered off, out of range, its network gone), the connection is dropped and the
-# session ends, so the server is free for the next client. A connected client answers the
-# probes whether or not anyone types.
-KEEPALIVE_IDLE = 60
-KEEPALIVE_INTERVAL = 10
-KEEPALIVE_COUNT = 3  # Windows before 10 version 1703 always sends 10
+# Longest subnegotiation kept, option byte included; one that never ends is given up after
+# this many bytes (the C transport's CLI_TELNET_MAX_SB_LEN)
+SB_SIZE = 64
 
-
-def _keepalive(sock: socket.socket) -> None:
-    """Turn on dead-client detection (TCP keepalive) for a connected socket."""
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-    if sys.platform == "win32":
-        # Idle time and interval, on every Windows version
-        sock.ioctl(socket.SIO_KEEPALIVE_VALS,
-                   (1, KEEPALIVE_IDLE * 1000, KEEPALIVE_INTERVAL * 1000))
-    else:
-        # TCP_KEEPALIVE: the idle time's name on macOS
-        idle = getattr(socket, "TCP_KEEPIDLE", getattr(socket, "TCP_KEEPALIVE", None))
-        if idle is not None:
-            sock.setsockopt(socket.IPPROTO_TCP, idle, KEEPALIVE_IDLE)
-        if hasattr(socket, "TCP_KEEPINTVL"):
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, KEEPALIVE_INTERVAL)
-    # Python offers it where the running system has it (on Windows from 10 version 1703 on)
-    if hasattr(socket, "TCP_KEEPCNT"):
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, KEEPALIVE_COUNT)
+AYT_ANSWER = b"\x07"  # a bell
+EC_KEY = 0x08         # Erase Character: Backspace
+EL_KEY = 0x15         # Erase Line: Ctrl-U
 
 
 class TelnetTransport(BaseTransport):
     TRANSPORT_KIND = TRANSPORT_TELNET
 
-    def __init__(self, sock: socket.socket) -> None:
+    def __init__(self, conn: Connection) -> None:
         super().__init__()
-        self._sock = sock
-        # Each send waits at most SEND_TIMEOUT for room (see _send_all()); reads wait in
-        # the session loop (wait()), so a receive never waits. Keepalive frees the server
-        # from a client that is gone.
-        self._sock.settimeout(SEND_TIMEOUT)
-        self._sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        _keepalive(self._sock)
-        self._selector = selectors.DefaultSelector()
-        self._selector.register(self._sock, selectors.EVENT_READ)
-
-        self._telnet = cli_telnet.TelnetProtocol(self._recv, self._send_all)
-        # A failed send ends the session at its first read or write
-        self._telnet.negotiate()
+        self._conn = conn
+        self._server = Server(conn.recv, conn.send, None, RX_SIZE, SB_SIZE)
+        t = self._server.t
+        conn.attach(t)
+        self._server.set_ayt_answer(AYT_ANSWER)
+        self._server.map_ec_el(EC_KEY, EL_KEY)
+        t.set_sb_give_up(SB_SIZE)
+        t.set_handler(self._on_event)
+        # The session told the width, held weakly (the session holds this transport); the
+        # client's last width, and whether the session has yet to get it
+        self._session: weakref.ref[cli.Session] | None = None
+        self._width = 0
+        self._width_due = False
+        # WILL ECHO, WILL SGA, DO NAWS. A failed send ends the session at its first read or
+        # write.
+        self._server.negotiate()
 
     def set_session(self, session: cli.Session | None) -> None:
         """Pass the client's window width (NAWS) to session, now and after every resize."""
-        if session is None:
-            self._telnet.set_width_sink(None)
-        else:
-            # Held weakly: the session holds this transport
-            session_ref = weakref.ref(session)
-
-            def width_sink(width: int) -> None:
-                target = session_ref()
-                if target is not None:
-                    target.cli_set_terminal_width(width)
-
-            self._telnet.set_width_sink(width_sink)
+        self._session = None if session is None else weakref.ref(session)
+        if session is not None and self._width > 0:
+            self._width_due = False
+            session.cli_set_terminal_width(self._width)
 
     def wait(self, timeout: float) -> int:
-        """Wait up to timeout seconds for input.
+        """Wait up to timeout seconds for input; at once while input waits to be decoded.
 
-        Return 1 when input (or a window size) is waiting, 0 when not, -1 on error.
+        Return 1 when input is waiting, 0 when not, -1 on error.
         """
-        if self._telnet.pending():
-            return 1
-        try:
-            return 1 if self._selector.select(timeout) else 0
-        except OSError:
-            return -1
+        return self._conn.wait(timeout)
 
     def close(self) -> None:
-        self._selector.close()
-        self._sock.close()
+        self._conn.close()
+
+    # ── OpenTelnet's events ──────────────────────────────────────────────────
+
+    def _on_event(self, t: core.Telnet, ev: core.Event) -> None:
+        """Only the window width is used, kept for _available() to pass on. Warnings,
+        option changes and the commands this server has no function for are ignored."""
+        if ev.type == core.EV_WINDOW and ev.window_width != 0:
+            self._width = ev.window_width
+            self._width_due = True
 
     # ── Transport callbacks ──────────────────────────────────────────────────
 
     def _available(self) -> int:
-        return self._telnet.available()
+        rc = self._server.t.available()
+        if self._width_due:
+            # Reported while decoding: the input before it has been read
+            self._width_due = False
+            session = self._session() if self._session is not None else None
+            if session is not None:
+                session.cli_set_terminal_width(self._width)
+        return rc
 
     def _read_into(self, buf: bytearray) -> int:
         n = 0
         if len(buf) > 0:
-            byte = self._telnet.read()
+            byte = self._server.t.read()
             if byte >= 0:
                 buf[0] = byte
                 n = 1
         return n
 
     def _write(self, data: bytes) -> int:
-        return self._telnet.write(data)
+        return self._server.t.write(data)
 
-    # ── Socket ───────────────────────────────────────────────────────────────
-
-    def _recv(self, max_len: int) -> bytes | None:
-        """What the client has sent so far, without waiting (b"" when nothing); None when
-        the client has closed the connection, or on an error."""
-        try:
-            if not self._selector.select(0):
-                return b""
-            raw = self._sock.recv(max_len)
-        except OSError:
-            return None
-        return raw if raw else None  # b"": the client closed the connection
-
-    def _send_all(self, data: bytes) -> bool:
-        """Send all of data. A send that makes no progress for SEND_TIMEOUT, or a closed
-        connection, fails."""
-        view = memoryview(data)
-        try:
-            while view:
-                view = view[self._sock.send(view):]
-        except OSError:
-            return False
-        return True
+    def _flush(self) -> int:
+        return self._server.t.flush()

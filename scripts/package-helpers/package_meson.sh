@@ -7,6 +7,7 @@
 #     include/OpenLibCLI/            <- public headers (config/, utils/)
 #     src/                           <- library source tree
 #     examples/                      <- serial + telnet examples
+#     examples/libs/                 <- the Telnet example's OpenTelnet and adapter
 #     LICENSE, README.md, version
 
 set -euo pipefail
@@ -14,6 +15,10 @@ cd "$(dirname "$0")/../.."
 
 if [ ! -f version ]; then
   echo "Error: version file not found"
+  exit 1
+fi
+if [ ! -f libs/opentelnet/src/otelnet_core.c ]; then
+  echo "Error: OpenTelnet (the git submodule libs/opentelnet) is missing: run git submodule update --init"
   exit 1
 fi
 
@@ -45,6 +50,17 @@ mkdir -p "$INSTALL_DIR/examples/win_linux/telnet"
 cp examples/shared/* "$INSTALL_DIR/examples/shared/"
 cp examples/win_linux/serial/* "$INSTALL_DIR/examples/win_linux/serial/"
 cp examples/win_linux/telnet/* "$INSTALL_DIR/examples/win_linux/telnet/"
+
+# The Telnet example's OpenTelnet (the protocol, the socket port, its LICENSE) and OpenLibCLI's
+# adapter to it, laid out as in the repository
+mkdir -p "$INSTALL_DIR/examples/libs/opentelnet/src" "$INSTALL_DIR/examples/libs/opentelnet/ports/socket" \
+  "$INSTALL_DIR/examples/libs/cli_transport_telnet"
+cp libs/opentelnet/src/*.c libs/opentelnet/src/*.h "$INSTALL_DIR/examples/libs/opentelnet/src/"
+cp libs/opentelnet/ports/socket/otelnet_socket.c libs/opentelnet/ports/socket/otelnet_socket.h \
+  "$INSTALL_DIR/examples/libs/opentelnet/ports/socket/"
+cp libs/opentelnet/LICENSE "$INSTALL_DIR/examples/libs/opentelnet/"
+cp libs/cli_transport_telnet/cli_transport_telnet.c libs/cli_transport_telnet/cli_transport_telnet.h \
+  "$INSTALL_DIR/examples/libs/cli_transport_telnet/"
 
 # Copy version, LICENSE, README
 cp version LICENSE README.md "$INSTALL_DIR/"

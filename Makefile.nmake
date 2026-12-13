@@ -47,6 +47,12 @@ EXAMPLE_DEFAULT = 0
 !ELSE
 EXAMPLE_DEFAULT = 1
 !ENDIF
+# Whether the user set BUILD_EXAMPLE_TELNET (before the defaults below set it)
+!IF DEFINED(BUILD_EXAMPLE_TELNET)
+TELNET_FROM_USER = 1
+!ELSE
+TELNET_FROM_USER = 0
+!ENDIF
 !IFNDEF BUILD_EXAMPLE_TELNET
 BUILD_EXAMPLE_TELNET = $(EXAMPLE_DEFAULT)
 !ENDIF
@@ -61,6 +67,28 @@ BUILD_EXAMPLE_PIPE = 0
 !ENDIF
 !IFNDEF BUILD_EXAMPLE_UNIX_SOCKET
 BUILD_EXAMPLE_UNIX_SOCKET = 0
+!ENDIF
+
+# OpenTelnet (a git submodule): the Telnet example's protocol and sockets, and OpenLibCLI's
+# adapter to it. The library never uses them. Without the submodule (a clone made without
+# --recurse-submodules) the default build leaves the Telnet example out, with a notice;
+# BUILD_EXAMPLE_TELNET=1 given by the user stops.
+OTELNET_DIR        = libs\opentelnet
+TELNET_ADAPTER_DIR = libs\cli_transport_telnet
+!IF EXIST($(OTELNET_DIR)\src\otelnet_core.c)
+HAVE_OPENTELNET = 1
+TELNET_OFF_WHY  = requires BUILD_EXAMPLE_TELNET=1.
+!ELSE
+HAVE_OPENTELNET = 0
+TELNET_OFF_WHY  = needs OpenTelnet, the git submodule libs\opentelnet: run git submodule update --init
+!ENDIF
+!IF "$(HAVE_OPENTELNET)" == "0" && "$(BUILD_EXAMPLE_TELNET)" == "1"
+!IF "$(TELNET_FROM_USER)" == "1"
+!ERROR BUILD_EXAMPLE_TELNET=1 needs OpenTelnet, the git submodule libs\opentelnet: run git submodule update --init
+!ELSE
+!MESSAGE Note: the Telnet example is left out: it needs OpenTelnet, the git submodule libs\opentelnet (git submodule update --init).
+BUILD_EXAMPLE_TELNET = 0
+!ENDIF
 !ENDIF
 
 !IFNDEF BUILD_LIB_STATIC
@@ -181,10 +209,9 @@ PIPE_TARGETS = pipe
 
 LIB_OBJS = \
     $(OBJ_DIR)\cli.obj \
-    $(OBJ_DIR)\utils\cli_args_parse.obj \
-    $(OBJ_DIR)\utils\cli_telnet.obj
+    $(OBJ_DIR)\utils\cli_args_parse.obj
 
-SHARED_SRCS = $(SRC_DIR)\cli.c $(SRC_DIR)\utils\cli_args_parse.c $(SRC_DIR)\utils\cli_telnet.c
+SHARED_SRCS = $(SRC_DIR)\cli.c $(SRC_DIR)\utils\cli_args_parse.c
 
 ALL_TARGETS = _dirs
 !IF "$(BUILD_LIB_STATIC)" == "1"
@@ -279,8 +306,7 @@ shared: _dirs $(SHARED_DLL)
 # The import library $(SHARED_IMPLIB) is written by this link step and has no rule of its
 # own, so targets that link it must depend on $(SHARED_DLL): otherwise NMake treats the
 # existing .lib as an up-to-date source and keeps linking a stale library.
-$(SHARED_DLL): $(SHARED_SRCS) $(CLI_HDRS) $(INC_DIR)\utils\cli_args_parse.h \
-               $(INC_DIR)\utils\cli_telnet.h
+$(SHARED_DLL): $(SHARED_SRCS) $(CLI_HDRS) $(INC_DIR)\utils\cli_args_parse.h
     $(CC) $(SHARED_CFLAGS) /LD /Fo$(OBJ_SHARED_DIR)\ \
         $(SHARED_SRCS) \
         /link $(LDFLAGS) /OUT:$@ /IMPLIB:$(SHARED_IMPLIB) $(PLAT_LIBS)
@@ -294,11 +320,6 @@ $(OBJ_DIR)\cli.obj: $(SRC_DIR)\cli.c $(CLI_HDRS) $(INC_DIR)\utils\cli_args_parse
 $(OBJ_DIR)\utils\cli_args_parse.obj: $(SRC_DIR)\utils\cli_args_parse.c \
                               $(INC_DIR)\utils\cli_args_parse.h
     $(CC) $(CFLAGS) /c $(SRC_DIR)\utils\cli_args_parse.c /Fo$@
-
-$(OBJ_DIR)\utils\cli_telnet.obj: $(SRC_DIR)\utils\cli_telnet.c $(CLI_HDRS) \
-                          $(INC_DIR)\utils\cli_telnet.h
-    $(CC) $(CFLAGS) /c $(SRC_DIR)\utils\cli_telnet.c /Fo$@
-
 
 # ---------------------------------------------------------------------------
 #  Shared demo object  (session setup + command handlers; linked into every example)
@@ -321,17 +342,23 @@ _link_mode_changed:
 !IF "$(BUILD_EXAMPLE_TELNET)" == "1"
 telnet: _dirs $(TELNET_BIN)
 
-$(TELNET_BIN): $(EXAMPLE_DIR)\win_linux\telnet\cli_server_telnet.c $(EXAMPLE_DIR)\win_linux\telnet\cli_transport_telnet.c \
-    $(EXAMPLE_DIR)\win_linux\telnet\cli_transport_telnet.h $(EXAMPLE_DIR)\win_linux\telnet\cli_server_telnet.h \
-    $(INC_DIR)\utils\cli_telnet.h \
+# The example, the adapter, and OpenTelnet's protocol and socket port
+TELNET_DIR = $(EXAMPLE_DIR)\win_linux\telnet
+TELNET_INC = /I$(TELNET_ADAPTER_DIR) /I$(OTELNET_DIR)\src /I$(OTELNET_DIR)\ports\socket
+
+$(TELNET_BIN): $(TELNET_DIR)\cli_server_telnet.c $(TELNET_DIR)\cli_server_telnet.h \
+    $(TELNET_ADAPTER_DIR)\cli_transport_telnet.c $(TELNET_ADAPTER_DIR)\cli_transport_telnet.h \
+    $(OTELNET_DIR)\src\*.c $(OTELNET_DIR)\src\*.h \
+    $(OTELNET_DIR)\ports\socket\otelnet_socket.c $(OTELNET_DIR)\ports\socket\otelnet_socket.h \
     $(DEMO_HDRS) $(DEMO_OBJ) $(LIB_DEP) $(LINK_STAMP)
-    $(CC) $(EXAMPLE_CFLAGS) /Fo$(EX_OBJ_DIR)\ $(EXAMPLE_DIR)\win_linux\telnet\cli_server_telnet.c \
-        $(EXAMPLE_DIR)\win_linux\telnet\cli_transport_telnet.c \
+    $(CC) $(EXAMPLE_CFLAGS) $(TELNET_INC) /Fo$(EX_OBJ_DIR)\ $(TELNET_DIR)\cli_server_telnet.c \
+        $(TELNET_ADAPTER_DIR)\cli_transport_telnet.c $(OTELNET_DIR)\src\*.c \
+        $(OTELNET_DIR)\ports\socket\otelnet_socket.c \
         /Fe$@ /link $(LDFLAGS) /MAP:$(BUILD_DIR)\cli_server_telnet.map \
         $(DEMO_OBJ) $(LIB_LINK) $(PLAT_LIBS)
 !ELSE
 telnet:
-    @echo telnet requires BUILD_EXAMPLE_TELNET=1.
+    @echo telnet $(TELNET_OFF_WHY)
     @cmd /c exit 1
 !ENDIF
 
@@ -400,7 +427,7 @@ run-telnet: telnet
     @$(TELNET_BIN) $(PORT)
 !ELSE
 run-telnet:
-    @echo run-telnet requires BUILD_EXAMPLE_TELNET=1.
+    @echo run-telnet $(TELNET_OFF_WHY)
     @cmd /c exit 1
 !ENDIF
 

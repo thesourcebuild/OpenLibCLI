@@ -2,7 +2,6 @@
 #include <inttypes.h>
 #include "pico/stdlib.h"
 #include "hardware/watchdog.h"
-#include "lwip/tcp.h"
 #include "cli.h"
 #include "cli_version.h"
 #include "cli_args_parse.h"
@@ -76,16 +75,14 @@ static cli_struct_t s_cli;
 static cli_cmd_struct_t s_cmd_pool[CLI_MAX_COMMANDS];
 static uint32_t s_session_id = 0;
 
-static cli_transport_telnet_ctx_t s_telnet_ctx;
+/* The session's Telnet connection: OpenTelnet's (libs/opentelnet) on its Pico W port, made
+ * the engine's transport by libs/cli_transport_telnet. */
+static cli_transport_telnet_t s_telnet;
 static cli_transport_struct_t s_transport;
+static otelnet_pico_conn_t *s_conn = NULL;
 
-/* The client slot. cli_demo_accept() (lwIP background context) only takes a free slot;
- * the main loop starts the session and frees the slot once the connection is closed. */
-#define CLI_DEMO_CLIENT_NONE     0U /* no client: the next connection is accepted */
-#define CLI_DEMO_CLIENT_ACCEPTED 1U /* connection attached, session not started yet */
-#define CLI_DEMO_CLIENT_SESSION  2U /* CLI session running */
-
-static volatile uint8_t s_client_state = CLI_DEMO_CLIENT_NONE;
+/* A session runs (main loop only). */
+static bool s_running = false;
 
 /* The state the `led` command left the LED in, for cli_demo_led_restore(). */
 static bool s_led_on = false;
@@ -108,36 +105,8 @@ static int8_t cmd_add(cli_struct_t *cli, const char *cmd,
 static int8_t cmd_sub(cli_struct_t *cli, const char *cmd,
                       cli_argc_t argc, const char *argv[]);
 static void cli_register_commands(cli_struct_t *cli, wifi_conn_mgr_t *wifi);
-static void cli_demo_session_start(wifi_conn_mgr_t *wifi);
 
 static uint32_t pico_now_sec(void *ctx);
-
-bool cli_demo_accept(struct tcp_pcb *client_pcb)
-{
-  bool accepted = false;
-
-  if (s_client_state == CLI_DEMO_CLIENT_NONE)
-  {
-    cli_transport_telnet_attach(&s_telnet_ctx, client_pcb);
-    s_client_state = CLI_DEMO_CLIENT_ACCEPTED;
-    accepted = true;
-  }
-
-  return accepted;
-}
-
-bool cli_demo_client_waiting(void)
-{
-  return s_client_state == CLI_DEMO_CLIENT_ACCEPTED;
-}
-
-void cli_demo_setup(wifi_conn_mgr_t *wifi)
-{
-  if (s_client_state == CLI_DEMO_CLIENT_ACCEPTED)
-  {
-    cli_demo_session_start(wifi);
-  }
-}
 
 void cli_demo_led_restore(void)
 {
@@ -151,9 +120,10 @@ void cli_demo_led_restore(void)
   }
 }
 
-static void cli_demo_session_start(wifi_conn_mgr_t *wifi)
+void cli_demo_setup(otelnet_pico_conn_t *conn, wifi_conn_mgr_t *wifi)
 {
   cli_platform_struct_t platform;
+  otelnet_io_t io;
 
   CLI_LED_INIT();
 
@@ -163,13 +133,15 @@ static void cli_demo_session_start(wifi_conn_mgr_t *wifi)
 
   /* The client may already have gone (reset or closed after connecting): the first engine
    * tick then ends the session. */
-  cli_transport_telnet_init(&s_telnet_ctx, &s_transport);
-  (void)cli_telnet_negotiate(&s_telnet_ctx.telnet);
+  s_conn = conn;
+  otelnet_pico_attach(conn, &s_telnet.srv.t, &io);
+  (void)cli_transport_telnet_init(&s_telnet, &s_transport, &io);
+  (void)otelnet_server_negotiate(&s_telnet.srv);
 
   cli_init(&s_cli, "Pico", &s_transport, &platform,
            s_cmd_pool, sizeof(s_cmd_pool) / sizeof(s_cmd_pool[0]));
   /* The client's window width (NAWS) goes to the line editor, also after a resize. */
-  cli_telnet_set_session(&s_telnet_ctx.telnet, &s_cli);
+  cli_transport_telnet_set_session(&s_telnet, &s_cli);
   cli_register_commands(&s_cli, wifi);
 
   cli_set_ansi_supported(&s_cli, true);
@@ -203,13 +175,13 @@ static void cli_demo_session_start(wifi_conn_mgr_t *wifi)
   cli_set_mode_name(&s_cli, CLI_MODE_CONFIG, "config");
 #endif
 
-  s_client_state = CLI_DEMO_CLIENT_SESSION;
+  s_running = true;
   cli_start(&s_cli);
 }
 
 void cli_demo_poll(void)
 {
-  if (s_client_state == CLI_DEMO_CLIENT_SESSION)
+  if (s_running)
   {
     /* Process CLI engine */
     if (cli_session_engine(&s_cli) != CLI_OK)
@@ -232,35 +204,20 @@ void cli_demo_poll(void)
 
 void cli_demo_shutdown(void)
 {
-  uint8_t state = s_client_state;
-
-  if (state != CLI_DEMO_CLIENT_NONE)
+  if (s_running)
   {
-    if (state == CLI_DEMO_CLIENT_SESSION)
-    {
-      cli_done(&s_cli);
-    }
+    cli_done(&s_cli);
     /* Closes the connection (also one the client already closed) and frees queued input;
-     * only then is the slot free for the next client. */
-    cli_transport_telnet_close(&s_telnet_ctx);
-    s_client_state = CLI_DEMO_CLIENT_NONE;
-  }
-}
-
-void cli_demo_probe(void)
-{
-  if (s_client_state == CLI_DEMO_CLIENT_SESSION)
-  {
-    /* A client that still has the connection ignores NOP (RFC 854). One that has dropped it
-     * (it reconnected after an outage) answers the segment with a reset: the transport then
-     * clears the connection and the session ends on its next engine run. */
-    (void)cli_telnet_probe(&s_telnet_ctx.telnet);
+     * only then is the session free for the next client. */
+    otelnet_pico_close(s_conn);
+    s_conn = NULL;
+    s_running = false;
   }
 }
 
 uint8_t cli_demo_is_running(void)
 {
-  return (s_client_state == CLI_DEMO_CLIENT_SESSION) ? 1U : 0U;
+  return s_running ? 1U : 0U;
 }
 
 /* ---- Command handlers ---- */

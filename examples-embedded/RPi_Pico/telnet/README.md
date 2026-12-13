@@ -54,7 +54,7 @@ Open a serial monitor (115200 baud) to see the assigned IP address, then connect
 telnet 192.168.100.24 2323
 ```
 
-The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically. The Telnet protocol is the library's `cli/utils/cli_telnet.c` (built from the repository's `cli/`, like the engine); `cli_transport_telnet.c` gives it the connection's I/O.
+The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically. The Telnet protocol and the connection are OpenTelnet's (its Pico SDK library `otelnet_pico_w`, from the repository's `libs/opentelnet`, a git submodule, with its one-session server); `libs/cli_transport_telnet` makes the connection the session's transport.
 
 ### WiFi
 

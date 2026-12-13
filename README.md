@@ -186,6 +186,9 @@ OpenLibCLI/
 │   ├── linux/              Linux-only demo servers
 │   ├── shared/             Shared demo config and commands
 ├── examples-embedded/      Embedded demos: STM32, ESP32, RPi Pico, Arduino
+├── libs/
+│   ├── opentelnet/         OpenTelnet, the Telnet protocol and its ports (git submodule)
+│   └── cli_transport_telnet/  The Telnet transport: OpenTelnet as the engine's transport
 ├── cmake/
 ├── meson/
 ├── Makefile                GNU Make  (GCC / MinGW / Clang)
@@ -215,15 +218,15 @@ Uses `cli_serial_init()` to set up stdin/stdout transport, registers commands vi
 
 ### 2 — Telnet CLI server
 
-Uses `cli_transport_telnet_init()` and `cli_telnet_negotiate()` to set up telnet transport, registers commands via `demo_register_commands()`, and drives the session with `cli_server_loop()`.
-The Telnet protocol itself is the library's [`cli/utils/cli_telnet`](cli/utils/cli_telnet.h) module, which every Telnet transport shares (desktop, ESP32, Pico W, Arduino); the transport only moves bytes. The desktop transport's own functions are named `cli_transport_telnet_*` (they were `cli_telnet_*`, which now names the protocol module's functions).
+Uses `cli_transport_telnet_init()` and `otelnet_server_negotiate()` to set up telnet transport, registers commands via `demo_register_commands()`, and drives the session with `cli_server_loop()`.
+The Telnet protocol and the sockets are [OpenTelnet](https://github.com/thesourcebuild/OpenTelnet)'s, in [`libs/opentelnet`](libs/opentelnet), a git submodule (clone with `git clone --recurse-submodules`, or run `git submodule update --init` in an existing clone). [`libs/cli_transport_telnet`](libs/cli_transport_telnet/cli_transport_telnet.h) makes an OpenTelnet connection the session's transport, on every Telnet example (desktop, ESP32, Pico W, Arduino). Without the submodule, the Makefile and NMake builds leave the Telnet example out with a notice.
 Listens on TCP port **2323** by default, accepts one client at a time, and serves a CLI session with telnet negotiation and authentication. See [`examples/win_linux/telnet/cli_server_telnet.c`](examples/win_linux/telnet/cli_server_telnet.c).
 
 ### 3 — Embedded (STM32 / ESP32 / RPI PICO / AVR / ARDUINO)
 
 See the [`examples-embedded/`](examples-embedded) directory for microcontrollers demos. The
-Telnet demos use the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) library,
-a git submodule: clone with `git clone --recurse-submodules`, or run
+Telnet demos use the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) library
+and OpenTelnet, both git submodules: clone with `git clone --recurse-submodules`, or run
 `git submodule update --init` in an existing clone.
 
 - **STM32-NUCLEO-F103RB** — [`examples-embedded/STM32/serial/`](examples-embedded/STM32/serial/) — STM32CubeIDE\Keil\IAR EW ARM project with USART2 transport
@@ -412,13 +415,13 @@ typedef struct {
 
 | Transport | Init function | Header requirement |
 |---|---|---|
-| **Telnet** (RFC 854, IAC negotiation) | `cli_transport_telnet_init()` + `cli_transport_telnet_listen()` / `cli_transport_telnet_accept()` / `cli_transport_telnet_close()`, with the protocol's `cli_telnet_negotiate()` / `cli_telnet_set_session()` | POSIX / Winsock socket |
+| **Telnet** (RFC 854, IAC negotiation) | `cli_transport_telnet_init()` / `cli_transport_telnet_set_session()` ([`libs/cli_transport_telnet`](libs/cli_transport_telnet/cli_transport_telnet.h)), on an OpenTelnet connection: `otelnet_socket_listen()` / `otelnet_socket_accept()` / `otelnet_socket_wait()` / `otelnet_socket_close()`, `otelnet_server_negotiate()` | POSIX / Winsock socket (OpenTelnet's socket port) |
 | **Raw TCP** | `cli_tcp_init()` + `cli_tcp_listen()` / `cli_tcp_accept()` | POSIX / Winsock socket |
 | **Serial** / **POSIX fd** | `cli_serial_init()` / `cli_fd_init()` | Stdin/Stdout or POSIX fds |
 | **Pipe** (named / anonymous) | `cli_pipe_init()` + `cli_named_pipe_listen()` / `cli_named_pipe_connect()` / `cli_anon_pipe_create()` | POSIX or Win32 |
 | **UNIX socket** | `cli_unix_socket_init()` + `cli_unix_listen()` / `cli_unix_accept()` | POSIX only |
 
-A Telnet transport for another network stack (an RTOS, lwIP raw, a vendor SDK) needs only its I/O: it gives `cli_telnet_init()` ([`cli/utils/cli_telnet.h`](cli/utils/cli_telnet.h)) functions that receive without waiting and send (`cli_telnet_io_t`), and the module does the Telnet protocol, as in the examples.
+Telnet on another network stack (an RTOS, lwIP raw, a vendor SDK) needs only its I/O: OpenTelnet's ports cover sockets (POSIX, Winsock, ESP-IDF), the Pico W's lwIP raw API and Arduino clients, and for any other stack a connection is an `otelnet_io_t` of functions that receive without waiting and send, given to `cli_transport_telnet_init()`, as in the examples.
 
 ### Custom transport
 

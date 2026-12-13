@@ -44,7 +44,7 @@ Watch the serial output for the assigned IP, then connect via telnet:
 telnet 192.168.x.x 2323
 ```
 
-The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically. The Telnet protocol is the library's `cli/utils/cli_telnet.c` (built from the repository's `cli/`, like the engine); `cli_transport_telnet.c` gives it the connection's I/O.
+The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically. The Telnet protocol and the sockets are OpenTelnet's (its ESP-IDF component `otelnet`, from the repository's `libs/opentelnet`, a git submodule); `libs/cli_transport_telnet` makes the connection the session's transport.
 
 ### WiFi
 

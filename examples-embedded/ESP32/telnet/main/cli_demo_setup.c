@@ -1,6 +1,5 @@
 #include <string.h>
 #include <inttypes.h>
-#include <unistd.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_system.h"
@@ -63,8 +62,11 @@ static cli_struct_t s_cli;
 static cli_cmd_struct_t s_cmd_pool[CLI_MAX_COMMANDS];
 static uint32_t s_session_id = 0;
 
-static cli_transport_telnet_ctx_t s_telnet_ctx;
+/* The session's Telnet connection: OpenTelnet's (libs/opentelnet) on its socket port, made
+ * the engine's transport by libs/cli_transport_telnet. */
+static cli_transport_telnet_t s_telnet;
 static cli_transport_struct_t s_transport;
+static otelnet_socket_conn_t *s_conn = NULL;
 
 static bool s_initialised = false;
 static bool s_reset_requested = false; /* set by 'reboot': cli_demo_poll() restarts the chip */
@@ -96,9 +98,10 @@ static void cli_register_commands(cli_struct_t *cli, wifi_conn_mgr_t *wifi);
 
 static uint32_t esp_now_sec(void *ctx);
 
-void cli_demo_setup(int client_fd, wifi_conn_mgr_t *wifi)
+void cli_demo_setup(otelnet_socket_conn_t *conn, wifi_conn_mgr_t *wifi)
 {
   cli_platform_struct_t platform;
+  otelnet_io_t io;
 
   cli_demo_shutdown();
 
@@ -114,13 +117,15 @@ void cli_demo_setup(int client_fd, wifi_conn_mgr_t *wifi)
   platform.now_sec = esp_now_sec;
   platform.now_sec_ctx = NULL;
 
-  cli_transport_telnet_init(&s_telnet_ctx, &s_transport, client_fd);
-  (void)cli_telnet_negotiate(&s_telnet_ctx.telnet);
+  s_conn = conn;
+  otelnet_socket_attach(conn, &s_telnet.srv.t, &io);
+  (void)cli_transport_telnet_init(&s_telnet, &s_transport, &io);
+  (void)otelnet_server_negotiate(&s_telnet.srv);
 
   cli_init(&s_cli, "ESP32", &s_transport, &platform,
            s_cmd_pool, sizeof(s_cmd_pool) / sizeof(s_cmd_pool[0]));
   /* The client's window width (NAWS) goes to the line editor, also after a resize. */
-  cli_telnet_set_session(&s_telnet_ctx.telnet, &s_cli);
+  cli_transport_telnet_set_session(&s_telnet, &s_cli);
   cli_register_commands(&s_cli, wifi);
 
   cli_set_ansi_supported(&s_cli, true);
@@ -181,10 +186,10 @@ void cli_demo_shutdown(void)
   if (s_initialised)
   {
     cli_done(&s_cli);
-    if (s_telnet_ctx.client_fd >= 0)
+    if (s_conn != NULL)
     {
-      close(s_telnet_ctx.client_fd);
-      s_telnet_ctx.client_fd = -1;
+      otelnet_socket_close(s_conn);
+      s_conn = NULL;
     }
     s_initialised = false;
   }

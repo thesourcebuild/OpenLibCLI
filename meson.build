@@ -27,7 +27,6 @@ endif
 src = files(
     'cli/cli.c',
     'cli/utils/cli_args_parse.c',
-    'cli/utils/cli_telnet.c',
 )
 inc = include_directories('cli')
 
@@ -85,7 +84,7 @@ install_headers('cli/cli.h', 'cli/cli_env_detect.h', 'cli/cli_version.h',
     subdir : 'OpenLibCLI')
 install_headers('cli/config/cli_config.h', 'cli/config/cli_embedded_config.h',
     subdir : 'OpenLibCLI/config')
-install_headers('cli/utils/cli_args_parse.h', 'cli/utils/cli_telnet.h',
+install_headers('cli/utils/cli_args_parse.h',
     subdir : 'OpenLibCLI/utils')
 
 # ── Installed examples find the shared library through an rpath relative to their own
@@ -126,17 +125,35 @@ if get_option('BUILD_EXAMPLES')
     )
   endif
 
-  # Telnet
+  # Telnet: the example, OpenLibCLI's adapter (libs/cli_transport_telnet), and of OpenTelnet
+  # (libs/opentelnet, a git submodule) the server role's files and the socket port
   if get_option('BUILD_EXAMPLE_TELNET')
+    if not fs.exists('libs/opentelnet/src/otelnet_core.c')
+      error('BUILD_EXAMPLE_TELNET needs OpenTelnet, the git submodule libs/opentelnet: ' +
+            'run git submodule update --init')
+    endif
     telnet_deps = []
     if is_windows
       telnet_deps += ws2_dep
     endif
+    otelnet_src = files(
+        'libs/opentelnet/src/otelnet_opcodes.c',
+        'libs/opentelnet/src/otelnet_core.c',
+        'libs/opentelnet/src/otelnet_server.c',
+        'libs/opentelnet/src/otelnet_opt_echo.c',
+        'libs/opentelnet/src/otelnet_opt_sga.c',
+        'libs/opentelnet/src/otelnet_opt_naws.c',
+        'libs/opentelnet/src/otelnet_opt_tm.c',
+        'libs/opentelnet/src/otelnet_opt_status.c',
+        'libs/opentelnet/ports/socket/otelnet_socket.c',
+    )
     executable('cli_server_telnet',
         'examples/win_linux/telnet/cli_server_telnet.c',
-        'examples/win_linux/telnet/cli_transport_telnet.c',
+        'libs/cli_transport_telnet/cli_transport_telnet.c',
+        otelnet_src,
         demo_src,
-        include_directories : inc,
+        include_directories : [inc, include_directories('libs/cli_transport_telnet',
+            'libs/opentelnet/src', 'libs/opentelnet/ports/socket')],
         link_with : openlibcli_lib,
         install_rpath : example_rpath,
         dependencies : telnet_deps,

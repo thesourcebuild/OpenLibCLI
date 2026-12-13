@@ -1,3 +1,6 @@
 [submodule "examples-embedded/libs/wifi_conn_mgr"]
 	path = examples-embedded/libs/wifi_conn_mgr
 	url = https://github.com/thesourcebuild/wifi_conn_mgr.git
+[submodule "libs/opentelnet"]
+	path = libs/opentelnet
+	url = https://github.com/thesourcebuild/OpenTelnet.git

@@ -42,6 +42,12 @@ extern "C" {
  */
 #define TELNET_SERVER_DEFAULT_PORT 2323U
 
+/**
+ * @brief Clients that may wait in the listen backlog while a session runs (one is served at
+ *        a time).
+ */
+#define TELNET_SERVER_BACKLOG 4
+
 /*=======================================================================================
  * Public Macros
  *=======================================================================================*/

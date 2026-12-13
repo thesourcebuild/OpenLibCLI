@@ -2,6 +2,8 @@
 url      = https://github.com/thesourcebuild/OpenLibCLI.git
 revision = v@CLI_VERSION@
 depth    = 1
+# The submodules too: OpenTelnet (libs/opentelnet), for the Telnet example
+clone-recursive = true
 
 [provide]
 OpenLibCLI = openlibcli_dep

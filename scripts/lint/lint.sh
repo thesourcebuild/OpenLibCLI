@@ -11,7 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$PROJECT_ROOT"
 
-SOURCE_DIRS="cli examples tests"
+# The project's own sources (OpenTelnet, libs/opentelnet, is linted in its own repository)
+SOURCE_DIRS="cli examples tests libs/cli_transport_telnet"
 
 MODE="all"
 if [ "$1" == "format" ]; then MODE="format"; fi
@@ -90,9 +91,10 @@ do_check() {
         echo "[lint.sh] Analyzing code with clang-tidy..."
     fi
 
-    # Compiled as the builds compile them: C99, the library headers on the include path, and
-    # on Linux the feature-test macro that C99 needs for POSIX (see the Makefile).
-    local tidy_flags="-std=c99 -Icli"
+    # Compiled as the builds compile them: C99, the library headers on the include path (and
+    # for the Telnet example and transport OpenTelnet's), and on Linux the feature-test macro
+    # that C99 needs for POSIX (see the Makefile).
+    local tidy_flags="-std=c99 -Icli -Ilibs/cli_transport_telnet -Ilibs/opentelnet/src -Ilibs/opentelnet/ports/socket"
     if [ "$(uname -s)" == "Linux" ]; then
         tidy_flags="$tidy_flags -D_DEFAULT_SOURCE"
     fi

@@ -6,6 +6,7 @@
 #   include/OpenLibCLI/   public headers (config/, utils/)
 #   src/                  library source tree
 #   examples/             serial and telnet examples (-Dbuild_examples=true)
+#   examples/libs/        the Telnet example's OpenTelnet (protocol, socket port) and adapter
 
 project(
     'OpenLibCLI',
@@ -40,7 +41,7 @@ endif
 # without exported symbols MSVC produces no import library (as in the top-level build).
 # A bare-metal target (host system 'none' in the cross file) has no shared libraries: there
 # the library is always static, whatever default_library says.
-lib_src = files('src/cli.c', 'src/utils/cli_args_parse.c', 'src/utils/cli_telnet.c')
+lib_src = files('src/cli.c', 'src/utils/cli_args_parse.c')
 lib_inc = include_directories('src')
 if host_machine.system() == 'none'
   openlibcli_lib = static_library(
@@ -82,10 +83,26 @@ if get_option('build_examples')
       dependencies : openlibcli_dep,
       install : false,
   )
+  # The Telnet example, OpenLibCLI's adapter, and of OpenTelnet the server role's files and
+  # the socket port
+  otelnet_src = files(
+      'examples/libs/opentelnet/src/otelnet_opcodes.c',
+      'examples/libs/opentelnet/src/otelnet_core.c',
+      'examples/libs/opentelnet/src/otelnet_server.c',
+      'examples/libs/opentelnet/src/otelnet_opt_echo.c',
+      'examples/libs/opentelnet/src/otelnet_opt_sga.c',
+      'examples/libs/opentelnet/src/otelnet_opt_naws.c',
+      'examples/libs/opentelnet/src/otelnet_opt_tm.c',
+      'examples/libs/opentelnet/src/otelnet_opt_status.c',
+      'examples/libs/opentelnet/ports/socket/otelnet_socket.c',
+  )
   executable('cli_server_telnet',
       'examples/win_linux/telnet/cli_server_telnet.c',
-      'examples/win_linux/telnet/cli_transport_telnet.c',
+      'examples/libs/cli_transport_telnet/cli_transport_telnet.c',
+      otelnet_src,
       demo_src,
+      include_directories : include_directories('examples/libs/cli_transport_telnet',
+          'examples/libs/opentelnet/src', 'examples/libs/opentelnet/ports/socket'),
       dependencies : openlibcli_dep,
       install : false,
   )

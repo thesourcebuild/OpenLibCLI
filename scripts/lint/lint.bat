@@ -63,11 +63,12 @@ if "!NEED_TIDY!"=="1" call :do_check
 popd >nul
 exit /b !STATUS!
 
-:: The project's own sources only (never build output or generated packages).
+:: The project's own sources only (never build output or generated packages; OpenTelnet,
+:: libs\opentelnet, is linted in its own repository).
 :do_format
 echo [lint.bat] Formatting code with clang-format...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$fail = 0; Get-ChildItem -Path cli,examples,tests -Include *.c,*.h -Recurse | ForEach-Object { " ^
+    "$fail = 0; Get-ChildItem -Path cli,examples,tests,libs\cli_transport_telnet -Include *.c,*.h -Recurse | ForEach-Object { " ^
     "  & '%CLANG_FORMAT_EXE%' -i $_.FullName; if ($LASTEXITCODE -ne 0) { $fail = 1 } }; exit $fail"
 if errorlevel 1 set "STATUS=1"
 goto :eof
@@ -82,11 +83,12 @@ if "!MODE!"=="fix" (
 )
 
 :: Compiled as the Windows builds compile them (C99, the library headers on the include path,
-:: the build defines). examples\linux is POSIX-only and is left out here.
-set "TIDY_FLAGS=-std=c99 -Icli -DWIN32 -D_WIN32 -D_CRT_SECURE_NO_WARNINGS"
+:: and for the Telnet example and transport OpenTelnet's, the build defines). examples\linux
+:: is POSIX-only and is left out here.
+set "TIDY_FLAGS=-std=c99 -Icli -Ilibs\cli_transport_telnet -Ilibs\opentelnet\src -Ilibs\opentelnet\ports\socket -DWIN32 -D_WIN32 -D_CRT_SECURE_NO_WARNINGS"
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$fail = 0; Get-ChildItem -Path cli,examples\shared,examples\win_linux,tests -Filter *.c -Recurse | ForEach-Object { " ^
+    "$fail = 0; Get-ChildItem -Path cli,examples\shared,examples\win_linux,tests,libs\cli_transport_telnet -Filter *.c -Recurse | ForEach-Object { " ^
     "  Write-Host \"Checking: $($_.FullName)\" -ForegroundColor Cyan; " ^
     "  & '%CLANG_TIDY_EXE%' $_.FullName %EXTRA_FLAGS% -- %TIDY_FLAGS%; if ($LASTEXITCODE -ne 0) { $fail = 1 } }; exit $fail"
 if errorlevel 1 set "STATUS=1"

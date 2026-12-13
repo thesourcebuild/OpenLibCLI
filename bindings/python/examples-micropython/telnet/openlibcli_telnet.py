@@ -2,10 +2,11 @@
 OpenLibCLI Telnet server for MicroPython network boards (Pico W, ESP32, ...) and the unix
 port.
 
-Copy cli_transport_telnet.py, cli_telnet.py (the Telnet protocol, from
-bindings/python/src/openlibcli), wifi_conn_mgr.py (micropython/ in the wifi_conn_mgr
-library, the git submodule examples-embedded/libs/wifi_conn_mgr) and this file to the board,
-set WIFI_SSID and WIFI_PASSWORD below, and run it; then connect with
+Copy to the board: cli_transport_telnet.py; OpenTelnet (the git submodule libs/opentelnet: the
+Telnet protocol, the otelnet package of python/otelnet/*.py without port_cpython.py, or their
+.mpy files, and its MicroPython port, micropython/otelnet_port_mp.py); wifi_conn_mgr.py
+(micropython/ in the wifi_conn_mgr library, the git submodule examples-embedded/libs/wifi_conn_mgr);
+and this file. Set WIFI_SSID and WIFI_PASSWORD below, and run it; then connect with
 `telnet <board address> 2323`. One client at a time: a client that connects while a session
 runs is turned away.
 
@@ -14,10 +15,8 @@ driver's own recovery, and restarts the radio after repeated failures. `show wif
 state, and a radio restart ends the session (its connection is gone).
 """
 
-import select
-import socket
-
 import openlibcli
+import otelnet_port_mp
 import wifi_conn_mgr
 from cli_transport_telnet import TelnetTransport
 
@@ -307,24 +306,10 @@ def wifi_start():
     return wifi
 
 
-def ready(poller, timeout_ms):
-    """Whether the socket registered with poller is ready within timeout_ms."""
-    for _ in poller.ipoll(timeout_ms):  # ipoll(): no allocation per call
-        return True
-    return False
-
-
-def turn_away(listener, waiting):
-    """Close the connections of clients that came while a session runs."""
-    while ready(waiting, 0):
-        client, _ = listener.accept()
-        client.close()
-
-
-def serve(client, session_num, listener, waiting, wifi):
+def serve(conn, session_num, listener, wifi):
     """Run a session for one client until its connection ends or the radio restarts; return
     the engine's result."""
-    transport = TelnetTransport(client)
+    transport = TelnetTransport(conn)
     session = openlibcli.Session("PicoCLI", transport)
     # The client's window width (NAWS) goes to the line editor, also after a resize
     transport.set_session(session)
@@ -336,7 +321,8 @@ def serve(client, session_num, listener, waiting, wifi):
     session.cli_start()
     try:
         while True:
-            turn_away(listener, waiting)
+            # Clients that came while the session runs are turned away
+            listener.refuse_waiting()
             wait_ms = min(POLL_MS, wifi.poll())
             if wifi.counters["radio_restarts"] != restarts:
                 # A radio restart since the session began: its connection is gone. (A client
@@ -358,12 +344,11 @@ def serve(client, session_num, listener, waiting, wifi):
 def main():
     wifi = wifi_start()
 
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(socket.getaddrinfo("0.0.0.0", PORT)[0][-1])
-    listener.listen(1)
-    waiting = select.poll()
-    waiting.register(listener, select.POLLIN)
+    # OpenTelnet's MicroPython port: SO_REUSEADDR, backlog 1
+    listener = otelnet_port_mp.listen(PORT, 1)
+    if listener is None:
+        print("Telnet server could not listen on port %d" % PORT)
+        return
     print("Telnet server listening on port %d" % PORT)
 
     session_num = 0
@@ -371,15 +356,14 @@ def main():
         # One session at a time; when it ends the next client is accepted. The listening
         # socket is bound to any address, so it keeps working across a rejoin.
         while True:
-            if not ready(waiting, min(POLL_MS, wifi.poll())):
+            conn = listener.accept(min(POLL_MS, wifi.poll()))  # None: nobody came
+            if conn is None:
                 continue
-            client, _ = listener.accept()
             session_num += 1
             print("Client connected (session %d)" % session_num)
-            rc = serve(client, session_num, listener, waiting, wifi)
+            rc = serve(conn, session_num, listener, wifi)
             print("Session %d ended (rc=%d)" % (session_num, rc))
     finally:
-        waiting.unregister(listener)
         listener.close()
 
 

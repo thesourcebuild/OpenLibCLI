@@ -58,16 +58,21 @@ set(OPENLIBCLI_DIR ${CMAKE_CURRENT_LIST_DIR}/../../../cli)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../libs/wifi_conn_mgr/ports/pico_w wifi_conn_mgr)
 set(WIFI_CONN_MGR_CLI_DIR ${CMAKE_CURRENT_LIST_DIR}/../../libs/wifi_conn_mgr_cli)
 
+# OpenTelnet (the repository's libs/opentelnet, a git submodule): its Pico SDK library
+# otelnet_pico_w (the protocol and the Pico W port, with its one-session server). The
+# Telnet transport, libs/cli_transport_telnet, makes its connection the engine's.
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../../libs/opentelnet/ports/pico_w otelnet)
+set(CLI_TRANSPORT_TELNET_DIR ${CMAKE_CURRENT_LIST_DIR}/../../../libs/cli_transport_telnet)
+
 # Add executable. Default name is the project name, version 0.1
 
 add_executable(OpenLibCLI
         main.c
         cli_demo_setup.c
-        cli_transport_telnet.c
         ${OPENLIBCLI_DIR}/cli.c
         ${OPENLIBCLI_DIR}/utils/cli_args_parse.c
-        ${OPENLIBCLI_DIR}/utils/cli_telnet.c
         ${WIFI_CONN_MGR_CLI_DIR}/wifi_conn_mgr_cli.c
+        ${CLI_TRANSPORT_TELNET_DIR}/cli_transport_telnet.c
         )
 
 target_include_directories(OpenLibCLI PRIVATE
@@ -76,12 +81,14 @@ target_include_directories(OpenLibCLI PRIVATE
         ${OPENLIBCLI_DIR}/config
         ${OPENLIBCLI_DIR}/utils
         ${WIFI_CONN_MGR_CLI_DIR}
+        ${CLI_TRANSPORT_TELNET_DIR}
         )
 
 target_link_libraries(OpenLibCLI
         pico_stdlib
         pico_cyw43_arch_lwip_threadsafe_background
         wifi_conn_mgr_pico_w
+        otelnet_pico_w
         hardware_watchdog
         )
 

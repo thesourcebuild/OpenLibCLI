@@ -135,9 +135,12 @@ The example above is a plain TCP transport: it does no Telnet negotiation. The
 [examples/README.md](examples/README.md)):
 
 - **Telnet server** (Windows, Linux): [examples/win_linux/telnet](examples/win_linux/telnet).
-  The Telnet protocol is the package's `openlibcli.cli_telnet` module (`TelnetProtocol`,
-  the twin of the C library's `cli/utils/cli_telnet`), which the MicroPython example uses
-  too; the transport gives it the socket's receive and send.
+  The Telnet protocol and the sockets are [OpenTelnet](https://github.com/thesourcebuild/OpenTelnet)'s
+  Python package, `otelnet`, with its CPython port: the repository's `libs/opentelnet`, a git
+  submodule (clone with `--recurse-submodules`, or run `git submodule update --init`; or
+  `pip install "git+https://github.com/thesourcebuild/OpenTelnet#subdirectory=python"`). The
+  MicroPython example uses OpenTelnet too. The example's transport makes the connection the
+  session's transport.
   - Option negotiation (RFC 854, RFC 1143): server-side echo, suppress go-ahead, window
     width (NAWS).
   - Telnet editing commands (erase character, erase line, are you there).

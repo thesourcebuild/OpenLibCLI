@@ -2,54 +2,54 @@
 """
 Telnet CLI server — accepts connections then runs a CLI session.
 
+The Telnet protocol and the sockets are OpenTelnet's (the otelnet package): the repository's
+libs/opentelnet (a git submodule), or an installed one.
+
 Usage:
     python examples/win_linux/telnet/cli_server_telnet.py [port]
 """
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 import os
-import selectors
-import socket
-import time
 
-# Set up paths to import local openlibcli and shared demo setup
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")))
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
-sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
+# Set up paths to import local openlibcli, OpenTelnet and shared demo setup
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.abspath(os.path.join(_HERE, "..", "..", "..", "src")))
+sys.path.insert(0, os.path.abspath(os.path.join(_HERE, "..", "..", "..", "..", "..", "libs",
+                                                "opentelnet", "python")))
+sys.path.insert(0, os.path.abspath(os.path.join(_HERE, "..", "..")))
+sys.path.insert(0, _HERE)
 
-import openlibcli as cli
-from cli_transport_telnet import TelnetTransport
-from shared.cli_demo_setup import demo_setup_session, demo_register_commands, DemoAppData
+if importlib.util.find_spec("otelnet") is None:
+    sys.exit("The Telnet example needs OpenTelnet's Python package (otelnet): clone the "
+             "repository with --recurse-submodules (or run git submodule update --init), or "
+             "pip install \"git+https://github.com/thesourcebuild/OpenTelnet#subdirectory=python\"")
+
+import openlibcli as cli  # noqa: E402
+from otelnet import port_cpython  # noqa: E402
+from cli_transport_telnet import TelnetTransport  # noqa: E402
+from shared.cli_demo_setup import demo_setup_session, demo_register_commands, DemoAppData  # noqa: E402
 
 DEFAULT_PORT = 2323
+
+# Clients that may wait in the listen backlog while a session runs (one is served at a time)
+BACKLOG = 4
 
 # Longest wait for input in the session loop (the engine's CLI_TRANSPORT_POLL_MS): timers
 # such as the idle timeout still run in between.
 POLL_SECONDS = 1.0
+
+# How long one accept waits for a client: short, so Ctrl+C stops the server on Windows too
+ACCEPT_WAIT = 0.5
 
 
 def parse_port(text: str) -> int:
     """The TCP port in text (decimal digits), or 0 if it is not one of 1..65535."""
     port = int(text) if text.isascii() and text.isdigit() else 0
     return port if 1 <= port <= 65535 else 0
-
-
-def listen(port: int) -> socket.socket:
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        if sys.platform == "win32":
-            # SO_REUSEADDR on Windows would let another process bind the same port
-            server.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        else:
-            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server.bind(("0.0.0.0", port))
-        server.listen(4)
-    except OSError:
-        server.close()
-        raise
-    return server
 
 
 def run_session(session: cli.Session, transport: TelnetTransport) -> int:
@@ -74,33 +74,32 @@ def main() -> int:
             print(f"Invalid port '{sys.argv[1]}' (expected 1..65535)", file=sys.stderr)
             return 1
 
-    try:
-        server = listen(port)
-    except OSError as e:
-        print(f"Failed to listen on port {port}: {e}", file=sys.stderr)
+    # SO_EXCLUSIVEADDRUSE on Windows (SO_REUSEADDR there would let another process bind the
+    # same port), SO_REUSEADDR elsewhere
+    listener = port_cpython.listen(port, BACKLOG)
+    if listener is None:
+        print(f"Failed to listen on port {port}", file=sys.stderr)
         return 1
 
     print(f"OpenLibCLI Telnet CLI server listening on port {port} ...")
     print(f"Connect with: telnet localhost {port}\n")
 
-    # accept() waits here with a timeout, so Ctrl+C stops the server on Windows too
-    selector = selectors.DefaultSelector()
-    selector.register(server, selectors.EVENT_READ)
     session_num = 0
     try:
         while True:
-            if not selector.select(0.5):
-                continue
-            try:
-                client, addr = server.accept()
-            except OSError as e:
-                print(f"accept() failed: {e}", file=sys.stderr)
-                time.sleep(0.1)  # back off: persistent errors (e.g. EMFILE) would spin
+            # None: no client within the wait, or a failed accept (the port has backed off,
+            # so persistent errors such as EMFILE don't spin)
+            conn = listener.accept(ACCEPT_WAIT)
+            if conn is None:
                 continue
             session_num += 1
+            try:
+                addr = conn.sock.getpeername() if conn.sock is not None else "?"
+            except OSError:
+                addr = "?"  # the client has already gone: its session ends at once
             print(f"Telnet client connected from {addr} (session {session_num})")
 
-            transport = TelnetTransport(client)
+            transport = TelnetTransport(conn)
             session = cli.Session("router", transport, cmd_pool_size=256)
             # The client's window width (NAWS) goes to the line editor, also after a resize
             transport.set_session(session)
@@ -127,8 +126,7 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\nStopping Telnet server.")
     finally:
-        selector.close()
-        server.close()
+        listener.close()
     return 0
 
 

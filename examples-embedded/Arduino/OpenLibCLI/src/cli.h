@@ -34,11 +34,14 @@
  *                    CLI_PRIV_UNPRIVILEGED,
  *                    CLI_MODE_ANY, "Show version");
  *
- *   // The desktop Telnet transport (examples/win_linux/telnet) on an accepted socket.
- *   cli_transport_telnet_ctx_t tctx;
- *   cli_transport_struct_t     tp;
- *   cli_transport_telnet_init(&tctx, &tp, client_fd);
- *   (void)cli_telnet_negotiate(&tctx.telnet);
+ *   // The Telnet transport (libs/cli_transport_telnet, over OpenTelnet) on a connection
+ *   // accepted by OpenTelnet's socket port, as in examples/win_linux/telnet.
+ *   static cli_transport_telnet_t telnet;
+ *   cli_transport_struct_t        tp;
+ *   otelnet_io_t                  io;
+ *   otelnet_socket_attach(&conn, &telnet.srv.t, &io);
+ *   (void)cli_transport_telnet_init(&telnet, &tp, &io);
+ *   (void)otelnet_server_negotiate(&telnet.srv);
  *
  *   cli_init(&s_cli, "router", &tp, NULL, s_cmd_pool, CLI_MAX_COMMANDS);
  *   cli_add_builtin_cmds(&s_cli);
@@ -600,7 +603,7 @@ typedef int (*cli_print_v_fn)(cli_struct_t *cli, cli_print_kind_enum_t kind, con
 
 /**
  * @brief Transport vtable filled by transport initialisation helpers
- *        (e.g. @c cli_telnet_init, @c cli_serial_init, @c cli_fd_init).
+ *        (e.g. @c cli_transport_telnet_init, @c cli_serial_init, @c cli_fd_init).
  */
 typedef struct {
   cli_transport_kind_enum_t kind;              /**< Runtime transport kind. */

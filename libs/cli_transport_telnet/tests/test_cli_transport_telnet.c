@@ -1,15 +1,17 @@
 /**
- * @file test_cli_telnet.c
- * @brief Tests of the Telnet protocol module (cli/utils/cli_telnet) on a fake connection:
- *        option negotiation, the decoded input, the output, the window width (NAWS) and the
- *        module's bounds under random input.
+ * @file test_cli_transport_telnet.c
+ * @brief Tests of OpenLibCLI's Telnet transport (libs/cli_transport_telnet) on a fake
+ *        connection: OpenLibCLI's settings on OpenTelnet's server, the decoded input, the
+ *        output and the window width (NAWS).
  *
  * Self-contained test harness — no external framework required.
  *
- * The fake connection gives the module the client's bytes in pieces of a chosen size (down
- * to one byte per read, so every sequence is split across reads), records what the module
- * sends, and can fail a send or report the connection gone. The Python twin
- * (bindings/python/tests/test_cli_telnet.py) has the same cases under the same names.
+ * Every case of 0.8.0's tests/test_cli_telnet.c is here under its name, with 0.8.0's bytes,
+ * except the replies 0.9.0 changed: the offer has no DONT LINEMODE, DO TIMING-MARK and
+ * DO STATUS are answered with WILL, and the client's WILL SGA with DO. The fake connection
+ * gives the transport the client's bytes in pieces of a chosen size (down to one byte per
+ * read, so every sequence is split across reads), records what it sends, and can fail a
+ * send or report the connection gone. OpenTelnet's own tests cover its protocol in full.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -18,7 +20,7 @@
 #include <string.h>
 
 #include "cli.h"
-#include "utils/cli_telnet.h"
+#include "cli_transport_telnet.h"
 
 /*=======================================================================================
  * Test Harness Macros
@@ -102,6 +104,7 @@ static void assert_bytes(const uint8_t *got, int len, const uint8_t *want, size_
 #define WONT 252
 #define WILL 251
 #define SB   250
+#define GA   249
 #define EL   248
 #define EC   247
 #define AYT  246
@@ -110,13 +113,15 @@ static void assert_bytes(const uint8_t *got, int len, const uint8_t *want, size_
 
 #define OPT_ECHO     1
 #define OPT_SGA      3
+#define OPT_STATUS   5
+#define OPT_TM       6
 #define OPT_TTYPE    24
 #define OPT_NAWS     31
 #define OPT_LINEMODE 34
 
-/** What the module sends first (cli_telnet_negotiate()). */
+/** What the server sends first (otelnet_server_negotiate()). */
 static const uint8_t k_negotiation[] = {IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA,
-                                        IAC, DONT, OPT_LINEMODE, IAC, DO, OPT_NAWS};
+                                        IAC, DO,   OPT_NAWS};
 
 /** The client's answers to it: everything accepted. */
 static const uint8_t k_answers[] = {IAC, DO, OPT_ECHO, IAC, DO, OPT_SGA, IAC, WILL, OPT_NAWS};
@@ -134,30 +139,30 @@ typedef struct {
   size_t chunk;         /* most bytes one recv() returns */
   bool gone;            /* recv() reports the connection gone once the input is taken */
   bool send_fails;
-  uint8_t out[BUF_SIZE]; /* what the module has sent */
+  uint8_t out[BUF_SIZE]; /* what the transport has sent */
   size_t out_len;
   int flushes;
 } fake_t;
 
 static fake_t s_fake;
-static cli_telnet_struct_t s_telnet;
+static cli_transport_telnet_t s_telnet;
 static cli_transport_struct_t s_tp;
 
-static cli_transport_ret_t fake_recv(void *ctx, uint8_t *buf, cli_transport_buflen_t max) {
+static int32_t fake_recv(void *ctx, uint8_t *buf, size_t max) {
   fake_t *f = (fake_t *)ctx;
-  cli_transport_ret_t result = 0;
+  int32_t result = 0;
   size_t n = f->in_len - f->in_pos;
 
   if (n > 0U) {
-    if (n > (size_t)max) {
-      n = (size_t)max;
+    if (n > max) {
+      n = max;
     }
     if (n > f->chunk) {
       n = f->chunk;
     }
     memcpy(buf, &f->in[f->in_pos], n);
     f->in_pos += n;
-    result = (cli_transport_ret_t)n;
+    result = (int32_t)n;
   } else if (f->gone) {
     result = -1;
   } else {
@@ -166,19 +171,19 @@ static cli_transport_ret_t fake_recv(void *ctx, uint8_t *buf, cli_transport_bufl
   return result;
 }
 
-static cli_transport_ret_t fake_send(void *ctx, const uint8_t *buf, cli_transport_buflen_t len) {
+static int32_t fake_send(void *ctx, const uint8_t *buf, size_t len) {
   fake_t *f = (fake_t *)ctx;
-  cli_transport_ret_t result = -1;
+  int32_t result = -1;
 
-  if (!f->send_fails && f->out_len + (size_t)len <= sizeof(f->out)) {
-    memcpy(&f->out[f->out_len], buf, (size_t)len);
-    f->out_len += (size_t)len;
-    result = (cli_transport_ret_t)len;
+  if (!f->send_fails && f->out_len + len <= sizeof(f->out)) {
+    memcpy(&f->out[f->out_len], buf, len);
+    f->out_len += len;
+    result = (int32_t)len;
   }
   return result;
 }
 
-static cli_transport_ret_t fake_flush(void *ctx) {
+static int32_t fake_flush(void *ctx) {
   fake_t *f = (fake_t *)ctx;
 
   f->flushes++;
@@ -186,9 +191,9 @@ static cli_transport_ret_t fake_flush(void *ctx) {
 }
 
 /** A new connection whose reads return at most @p chunk bytes; @p flush gives the I/O a
- *  flush. With @p negotiate, the opening requests are sent and checked. */
+ *  flush. With @p negotiate, the offer is sent and checked. */
 static void open_with(size_t chunk, bool flush, bool negotiate) {
-  cli_telnet_io_t io;
+  otelnet_io_t io;
 
   memset(&s_fake, 0, sizeof(s_fake));
   s_fake.chunk = chunk;
@@ -196,9 +201,9 @@ static void open_with(size_t chunk, bool flush, bool negotiate) {
   io.recv = fake_recv;
   io.send = fake_send;
   io.flush = flush ? fake_flush : NULL;
-  cli_telnet_init(&s_telnet, &s_tp, &io);
+  ASSERT_EQ(cli_transport_telnet_init(&s_telnet, &s_tp, &io), CLI_OK);
   if (negotiate) {
-    ASSERT_EQ(cli_telnet_negotiate(&s_telnet), CLI_TELNET_OK);
+    ASSERT_EQ(otelnet_server_negotiate(&s_telnet.srv), OTELNET_OK);
     ASSERT_BYTES(s_fake.out, (int)s_fake.out_len, k_negotiation);
     s_fake.out_len = 0U;
   }
@@ -208,7 +213,7 @@ static void open_connection(void) {
   open_with(BUF_SIZE, false, true);
 }
 
-/** The client sends @p raw (taken by the module's next reads). */
+/** The client sends @p raw (taken by the transport's next reads). */
 static void client_send(const uint8_t *raw, size_t n) {
   ASSERT(s_fake.in_len + n <= sizeof(s_fake.in));
   memcpy(&s_fake.in[s_fake.in_len], raw, n);
@@ -216,12 +221,14 @@ static void client_send(const uint8_t *raw, size_t n) {
 }
 
 /** Read the decoded input as the engine does, until everything the client sent has been
- *  taken: the decoded bytes in @p out, how many, or -1 when the module reported an error. */
+ *  taken: the decoded bytes in @p out, how many, or -1 when the transport reported an
+ *  error. */
 static int drain(uint8_t *out) {
   int len = 0;
   cli_transport_ret_t rc = s_tp.available(s_tp.ctx);
 
-  while (rc > 0 || (rc == 0 && s_fake.in_pos < s_fake.in_len)) {
+  while (rc > 0 || (rc == 0 && otelnet_pending(&s_telnet.srv.t)) ||
+         (rc == 0 && s_fake.in_pos < s_fake.in_len)) {
     if (rc > 0) {
       cli_transport_ret_t b = s_tp.read(s_tp.ctx);
       ASSERT(b >= 0);
@@ -240,7 +247,7 @@ static int decode(const uint8_t *raw, size_t n, uint8_t *out) {
   return drain(out);
 }
 
-/** What the module has sent since the last call, in @p out. */
+/** What the transport has sent since the last call, in @p out. */
 static int sent(uint8_t *out) {
   int len = (int)s_fake.out_len;
 
@@ -249,7 +256,7 @@ static int sent(uint8_t *out) {
   return len;
 }
 
-/** NAWS sub-negotiation for a window @p width wide (0xFF bytes of the size escaped). */
+/** NAWS subnegotiation for a window @p width wide (0xFF bytes of the size escaped). */
 static size_t naws(uint16_t width, uint8_t *out) {
   const uint8_t size[4] = {(uint8_t)(width >> 8), (uint8_t)(width & 0xFFU), 0U, 40U};
   size_t len = 0;
@@ -354,11 +361,63 @@ static void test_offer_send_failure_leaves_nothing_pending(void) {
   TEST_START("offer_send_failure_leaves_nothing_pending");
   open_with(BUF_SIZE, false, false);
   s_fake.send_fails = true;
-  ASSERT_EQ(cli_telnet_negotiate(&s_telnet), CLI_TELNET_ERR);
+  ASSERT_EQ(otelnet_server_negotiate(&s_telnet.srv), OTELNET_ERR);
   s_fake.send_fails = false;
   /* Nothing was requested, so the client's DO ECHO is a request of its own: confirmed. */
   (void)decode(asks, sizeof(asks), out);
   ASSERT_BYTES(out, sent(out), agreed);
+  TEST_END();
+}
+
+/* The replies 0.9.0 changed: WILL for DO TIMING-MARK and DO STATUS, DO for WILL SGA. */
+static void test_changed_replies(void) {
+  static const uint8_t requests[] = {IAC, DO, OPT_TM, IAC, DO, OPT_STATUS, IAC, WILL, OPT_SGA};
+  static const uint8_t agreed[] = {IAC, WILL, OPT_TM, IAC, WILL, OPT_STATUS, IAC, DO, OPT_SGA};
+  static const uint8_t status_send[] = {IAC, SB, OPT_STATUS, 1, IAC, SE};
+  /* STATUS IS: our ECHO, SGA and STATUS, the client's SGA and NAWS (RFC 859). */
+  static const uint8_t status_is[] = {IAC, SB,       OPT_STATUS, 0,   WILL,       OPT_ECHO,
+                                      WILL, OPT_SGA, DO,         OPT_SGA, DO,     OPT_NAWS,
+                                      WILL, OPT_STATUS, IAC,     SE};
+  uint8_t out[BUF_SIZE];
+
+  TEST_START("changed_replies");
+  open_connection();
+  (void)decode(k_answers, sizeof(k_answers), out);
+  (void)decode(requests, sizeof(requests), out);
+  ASSERT_BYTES(out, sent(out), agreed);
+  (void)decode(status_send, sizeof(status_send), out);
+  ASSERT_BYTES(out, sent(out), status_is);
+  TEST_END();
+}
+
+static void test_no_ga_is_sent(void) {
+  static const uint8_t refuses_sga[] = {IAC, DO, OPT_ECHO, IAC, DONT, OPT_SGA, IAC, WILL,
+                                        OPT_NAWS, 'a', '\r', '\n'};
+  static const uint8_t line[] = {'o', 'k', '\r', '\n', '>', ' '};
+  uint8_t out[BUF_SIZE];
+  int len;
+  bool ga = false;
+
+  TEST_START("no_ga_is_sent");
+  open_connection();
+  (void)decode(refuses_sga, sizeof(refuses_sga), out);
+  ASSERT_EQ(s_tp.write(s_tp.ctx, line, (cli_transport_buflen_t)sizeof(line)),
+            (cli_transport_ret_t)sizeof(line));
+  len = sent(out);
+  for (int i = 0; i + 1 < len; i++) {
+    ga = ga || (out[i] == IAC && out[i + 1] == GA);
+  }
+  ASSERT(!ga); /* not even to a client that refused SGA */
+  TEST_END();
+}
+
+static void test_transport_kind(void) {
+  TEST_START("transport_kind");
+  open_connection();
+  ASSERT_EQ(s_tp.kind, CLI_TRANSPORT_TELNET);
+  session_open();
+  ASSERT_EQ(cli_get_transport_kind(&s_cli), CLI_TRANSPORT_TELNET);
+  cli_done(&s_cli);
   TEST_END();
 }
 
@@ -444,7 +503,7 @@ static void test_sequences_split_across_reads(void) {
   ASSERT_BYTES(out, decode(raw, sizeof(raw), out), data);
   ASSERT_BYTES(out, sent(out), refused);
   session_open();
-  cli_telnet_set_session(&s_telnet, &s_cli);
+  cli_transport_telnet_set_session(&s_telnet, &s_cli);
   client_will_naws();
   ASSERT_EQ(decode(window, naws(0x1FFU, window), out), 0);
   ASSERT_EQ(cli_get_terminal_width(&s_cli), 0x1FF);
@@ -462,7 +521,7 @@ static void test_full_buffer_is_decoded_in_place(void) {
   for (size_t i = 0; i < sizeof(raw); i++) {
     raw[i] = (uint8_t)('A' + (i % 26U));
   }
-  open_connection(); /* reads as large as the module asks for: one full buffer, then more */
+  open_connection(); /* reads as large as the transport asks for: one full buffer, then more */
   len = decode(raw, sizeof(raw), out);
   ASSERT_EQ(len, (int)sizeof(raw));
   for (int i = 0; i < len && i < (int)sizeof(raw); i++) {
@@ -481,7 +540,7 @@ static void test_connection_gone_ends_the_input(void) {
   s_fake.gone = true; /* what the client sent is still read, then the end is reported */
   ASSERT_EQ(decode(raw, sizeof(raw), out), -1);
   ASSERT_EQ(out[0], 'a');
-  ASSERT_EQ(s_tp.available(s_tp.ctx), CLI_TELNET_ERR);
+  ASSERT(s_tp.available(s_tp.ctx) < 0);
   TEST_END();
 }
 
@@ -522,8 +581,8 @@ static void test_send_failure_is_reported(void) {
   TEST_START("send_failure_is_reported");
   open_connection();
   s_fake.send_fails = true;
-  ASSERT_EQ(s_tp.write(s_tp.ctx, data, (cli_transport_buflen_t)sizeof(data)), CLI_TELNET_ERR);
-  ASSERT_EQ(cli_telnet_probe(&s_telnet), CLI_TELNET_ERR);
+  ASSERT(s_tp.write(s_tp.ctx, data, (cli_transport_buflen_t)sizeof(data)) < 0);
+  ASSERT_EQ(otelnet_send_command(&s_telnet.srv.t, OTELNET_CMD_NOP), OTELNET_ERR);
   TEST_END();
 }
 
@@ -533,7 +592,7 @@ static void test_probe(void) {
 
   TEST_START("probe");
   open_connection();
-  ASSERT_EQ(cli_telnet_probe(&s_telnet), CLI_TELNET_OK);
+  ASSERT_EQ(otelnet_send_command(&s_telnet.srv.t, OTELNET_CMD_NOP), OTELNET_OK);
   ASSERT_BYTES(out, sent(out), nop);
   TEST_END();
 }
@@ -545,10 +604,10 @@ static void test_protocol_replies_are_flushed(void) {
 
   TEST_START("protocol_replies_are_flushed");
   open_with(BUF_SIZE, true, true);
-  ASSERT_EQ(s_fake.flushes, 1); /* the opening requests */
+  ASSERT_EQ(s_fake.flushes, 1); /* the offer */
   (void)decode(raw, sizeof(raw), out);
   ASSERT_EQ(s_fake.flushes, 3); /* the refusal and the bell */
-  ASSERT_EQ(cli_telnet_probe(&s_telnet), CLI_TELNET_OK);
+  ASSERT_EQ(otelnet_send_command(&s_telnet.srv.t, OTELNET_CMD_NOP), OTELNET_OK);
   ASSERT_EQ(s_fake.flushes, 4);
   /* The session's output is pushed out by the engine's flush call, not by each write. */
   ASSERT_EQ(s_tp.write(s_tp.ctx, data, (cli_transport_buflen_t)sizeof(data)), 1);
@@ -569,7 +628,7 @@ static void test_width_reaches_the_session(void) {
   TEST_START("width_reaches_the_session");
   open_connection();
   session_open();
-  cli_telnet_set_session(&s_telnet, &s_cli);
+  cli_transport_telnet_set_session(&s_telnet, &s_cli);
   client_will_naws();
   ASSERT_EQ(decode(raw, naws(100U, raw), out), 0);
   ASSERT_EQ(cli_get_terminal_width(&s_cli), 100);
@@ -588,19 +647,19 @@ static void test_width_follows_the_input_sent_before_it(void) {
   TEST_START("width_follows_the_input_sent_before_it");
   open_connection();
   session_open();
-  cli_telnet_set_session(&s_telnet, &s_cli);
+  cli_transport_telnet_set_session(&s_telnet, &s_cli);
   client_will_naws();
   raw[0] = 'x';
   len = 1U + naws(90U, &raw[1]);
   client_send(raw, len);
   ASSERT_EQ(s_tp.available(s_tp.ctx), 1);
-  ASSERT(cli_telnet_pending(&s_telnet));
+  ASSERT(otelnet_pending(&s_telnet.srv.t));
   ASSERT_EQ(cli_get_terminal_width(&s_cli), 0); /* "x" is not read yet */
   ASSERT_EQ(s_tp.read(s_tp.ctx), 'x');
-  ASSERT(cli_telnet_pending(&s_telnet)); /* the width still waits for the next call */
+  ASSERT(otelnet_pending(&s_telnet.srv.t)); /* the width still waits for the next call */
   ASSERT_EQ(s_tp.available(s_tp.ctx), 0);
   ASSERT_EQ(cli_get_terminal_width(&s_cli), 90);
-  ASSERT(!cli_telnet_pending(&s_telnet));
+  ASSERT(!otelnet_pending(&s_telnet.srv.t));
   cli_done(&s_cli);
   TEST_END();
 }
@@ -614,7 +673,7 @@ static void test_width_ignored_while_the_option_is_off(void) {
   TEST_START("width_ignored_while_the_option_is_off");
   open_connection();
   session_open();
-  cli_telnet_set_session(&s_telnet, &s_cli);
+  cli_transport_telnet_set_session(&s_telnet, &s_cli);
   ASSERT_EQ(decode(raw, naws(100U, raw), out), 0); /* before the client agreed to NAWS */
   ASSERT_EQ(cli_get_terminal_width(&s_cli), 0);
   client_will_naws();
@@ -637,7 +696,26 @@ static void test_width_known_before_the_session_is_applied(void) {
   client_will_naws();
   ASSERT_EQ(decode(raw, naws(120U, raw), out), 0);
   session_open();
-  cli_telnet_set_session(&s_telnet, &s_cli);
+  cli_transport_telnet_set_session(&s_telnet, &s_cli);
+  ASSERT_EQ(cli_get_terminal_width(&s_cli), 120);
+  cli_done(&s_cli);
+  TEST_END();
+}
+
+static void test_resizes_in_one_read_apply_the_last(void) {
+  uint8_t raw[48];
+  uint8_t out[BUF_SIZE];
+  size_t len;
+
+  TEST_START("resizes_in_one_read_apply_the_last");
+  open_connection();
+  session_open();
+  cli_transport_telnet_set_session(&s_telnet, &s_cli);
+  client_will_naws();
+  len = naws(100U, raw);
+  len += naws(110U, &raw[len]);
+  len += naws(120U, &raw[len]);
+  ASSERT_EQ(decode(raw, len, out), 0);
   ASSERT_EQ(cli_get_terminal_width(&s_cli), 120);
   cli_done(&s_cli);
   TEST_END();
@@ -680,7 +758,6 @@ static void test_random_streams(void) {
   uint8_t raw[600];
   size_t total_raw = 0U;
   size_t total_decoded = 0U;
-  bool bounds_kept = true;
 
   TEST_START("random_streams");
   for (int round = 0; round < 400; round++) {
@@ -694,21 +771,18 @@ static void test_random_streams(void) {
     }
     client_send(raw, len);
     rc = s_tp.available(s_tp.ctx);
-    while (rc > 0 || (rc == 0 && s_fake.in_pos < s_fake.in_len)) {
-      bounds_kept = bounds_kept && s_telnet.rx_len <= CLI_TELNET_RX_SIZE &&
-                    s_telnet.rx_pos <= s_telnet.rx_len && s_telnet.state <= 4U &&
-                    s_telnet.sb_len <= CLI_TELNET_MAX_SB_LEN + 1U;
+    while (rc > 0 || (rc == 0 && (otelnet_pending(&s_telnet.srv.t) ||
+                                  s_fake.in_pos < s_fake.in_len))) {
       if (rc > 0) {
         ASSERT(s_tp.read(s_tp.ctx) >= 0);
         total_decoded++;
       }
-      s_fake.out_len = 0U; /* the module's replies are not checked here */
+      s_fake.out_len = 0U; /* the transport's replies are not checked here */
       rc = s_tp.available(s_tp.ctx);
     }
     ASSERT(rc >= 0);
     total_raw += len;
   }
-  ASSERT(bounds_kept);
   ASSERT(total_decoded <= total_raw); /* each raw byte gives at most one decoded byte */
   TEST_END();
 }
@@ -724,6 +798,9 @@ int main(void) {
   RUN_SUITE(test_refusal_of_its_request_is_not_acknowledged);
   RUN_SUITE(test_other_options_stay_disabled);
   RUN_SUITE(test_offer_send_failure_leaves_nothing_pending);
+  RUN_SUITE(test_changed_replies);
+  RUN_SUITE(test_no_ga_is_sent);
+  RUN_SUITE(test_transport_kind);
 
   printf("\n--- input ---\n");
   RUN_SUITE(test_data_bytes);
@@ -747,6 +824,7 @@ int main(void) {
   RUN_SUITE(test_width_follows_the_input_sent_before_it);
   RUN_SUITE(test_width_ignored_while_the_option_is_off);
   RUN_SUITE(test_width_known_before_the_session_is_applied);
+  RUN_SUITE(test_resizes_in_one_read_apply_the_last);
 
   printf("\n--- random input ---\n");
   RUN_SUITE(test_random_streams);

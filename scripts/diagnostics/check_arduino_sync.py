@@ -10,7 +10,9 @@ Arduino IDE needs inside the library, made by scripts/package-helpers/sync_ardui
 
 - src/ is cli/ with the embedded configuration as config/cli_config.h (the config swap);
 - the Telnet sketch's src/ holds the WiFi connection manager (the wifi_conn_mgr
-  submodule's src/ and the two wifi_conn_mgr_cli files), and nothing else.
+  submodule's src/ and the two wifi_conn_mgr_cli files) and OpenTelnet (the opentelnet
+  submodule's src/ and the two files of the Telnet transport, libs/cli_transport_telnet),
+  and nothing else.
 
 It also checks that every version record matches the version file: cli/cli_version.h,
 the root library.properties, and the Arduino library's library.properties and
@@ -44,6 +46,17 @@ SKETCH_SRC = os.path.join(ARDUINO_LIB, "examples", "telnet", "src")
 WIFI_MGR_SRC = os.path.join(EMBEDDED_DIR, "libs", "wifi_conn_mgr", "src")
 WIFI_MGR_CLI = os.path.join(EMBEDDED_DIR, "libs", "wifi_conn_mgr_cli")
 WIFI_MGR_CLI_FILES = ("wifi_conn_mgr_cli.c", "wifi_conn_mgr_cli.h")
+
+OTELNET_SRC = os.path.join(PROJECT_ROOT, "libs", "opentelnet", "src")
+TELNET_ADAPTER = os.path.join(PROJECT_ROOT, "libs", "cli_transport_telnet")
+TELNET_ADAPTER_FILES = ("cli_transport_telnet.c", "cli_transport_telnet.h")
+
+# The submodules the Telnet sketch's copies come from: (path for the message, a file that
+# a checked-out submodule has).
+SKETCH_SUBMODULES = (
+    ("examples-embedded/libs/wifi_conn_mgr", os.path.join(WIFI_MGR_SRC, "wifi_conn_mgr.h")),
+    ("libs/opentelnet", os.path.join(OTELNET_SRC, "otelnet_core.h")),
+)
 
 # The configuration swap: the Arduino copy's config/cli_config.h is the embedded one, and
 # the embedded file itself is not copied.
@@ -83,13 +96,23 @@ def expected_arduino_src():
 
 
 def expected_sketch_src():
-    """{path in the Telnet sketch's src/: source file}: the WiFi connection manager."""
+    """{path in the Telnet sketch's src/: source file}: the WiFi connection manager, and
+    OpenTelnet with the Telnet transport."""
     mapping = {}
     for rel in relative_files(WIFI_MGR_SRC):
         mapping["wifi_conn_mgr/" + rel] = os.path.join(WIFI_MGR_SRC, rel)
     for name in WIFI_MGR_CLI_FILES:
         mapping["wifi_conn_mgr/" + name] = os.path.join(WIFI_MGR_CLI, name)
+    for rel in relative_files(OTELNET_SRC):
+        mapping["opentelnet/" + rel] = os.path.join(OTELNET_SRC, rel)
+    for name in TELNET_ADAPTER_FILES:
+        mapping["opentelnet/" + name] = os.path.join(TELNET_ADAPTER, name)
     return mapping
+
+
+def missing_submodules():
+    """The submodules of the Telnet sketch's copies that aren't checked out."""
+    return [name for name, probe in SKETCH_SUBMODULES if not os.path.isfile(probe)]
 
 
 def expected_library():
@@ -194,11 +217,12 @@ def check():
     else:
         problems.extend(check_versions(version))
     problems.extend(compare_tree(ARDUINO_SRC, expected_arduino_src(), "Arduino src"))
-    if os.path.isfile(os.path.join(WIFI_MGR_SRC, "wifi_conn_mgr.h")):
-        problems.extend(compare_tree(SKETCH_SRC, expected_sketch_src(), "Telnet sketch src"))
+    missing = missing_submodules()
+    if missing:
+        for name in missing:
+            problems.append(f"{name} is empty: run git submodule update --init")
     else:
-        problems.append("examples-embedded/libs/wifi_conn_mgr is empty: "
-                        "run git submodule update --init")
+        problems.extend(compare_tree(SKETCH_SRC, expected_sketch_src(), "Telnet sketch src"))
     return problems
 
 

@@ -86,7 +86,14 @@ endif
 SRC_DIR     := cli
 INC_DIR     := cli
 EXAMPLE_DIR := examples
+LIBS_DIR    := libs
 BUILD_BASE  := build/gcc
+
+# OpenTelnet (a git submodule): the Telnet example's protocol and sockets, and OpenLibCLI's
+# adapter to it. The library never uses them.
+OTELNET_DIR        := $(LIBS_DIR)/opentelnet
+TELNET_ADAPTER_DIR := $(LIBS_DIR)/cli_transport_telnet
+HAVE_OPENTELNET    := $(if $(wildcard $(OTELNET_DIR)/src/otelnet_core.c),1,0)
 
 # ---------------------------------------------------------------------------
 #  Platform detection  (auto; override with PLATFORM=windows|linux|macos|embedded-baremetal)
@@ -225,6 +232,24 @@ override BUILD_LIB_STATIC     = 1
 override BUILD_LIB_SHARED     = 0
 endif
 
+# Without OpenTelnet (a clone made without --recurse-submodules): the default build leaves
+# the Telnet example out, with a notice; BUILD_EXAMPLE_TELNET=1 given by the user stops.
+ifeq ($(HAVE_OPENTELNET)$(BUILD_EXAMPLE_TELNET),01)
+ifeq ($(origin BUILD_EXAMPLE_TELNET),file)
+$(info Note: the Telnet example is left out: it needs OpenTelnet, the git submodule libs/opentelnet (git submodule update --init).)
+override BUILD_EXAMPLE_TELNET = 0
+else
+$(error BUILD_EXAMPLE_TELNET=1 needs OpenTelnet, the git submodule libs/opentelnet: run git submodule update --init)
+endif
+endif
+
+# Why the Telnet targets can't be built, when they can't
+ifeq ($(HAVE_OPENTELNET),1)
+TELNET_OFF_WHY := requires BUILD_EXAMPLE_TELNET=1.
+else
+TELNET_OFF_WHY := needs OpenTelnet, the git submodule libs/opentelnet: run git submodule update --init
+endif
+
 # ---------------------------------------------------------------------------
 #  Library type selection
 # ---------------------------------------------------------------------------
@@ -291,7 +316,7 @@ EXAMPLE_CFLAGS := $(CFLAGS) $(EXAMPLE_LIB_DEFS)
 # ---------------------------------------------------------------------------
 #  Library sources → objects
 # ---------------------------------------------------------------------------
-LIB_SRCS := $(SRC_DIR)/cli.c $(SRC_DIR)/utils/cli_args_parse.c $(SRC_DIR)/utils/cli_telnet.c
+LIB_SRCS := $(SRC_DIR)/cli.c $(SRC_DIR)/utils/cli_args_parse.c
 
 LIB_OBJS        := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(LIB_SRCS))
 LIB_SHARED_OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/shared/%.o,$(LIB_SRCS))
@@ -311,8 +336,14 @@ ifneq ($(wildcard $(LINK_STAMP_OTHER)),)
 .PHONY: $(LINK_STAMP)
 endif
 ex_objs     = $(patsubst $(EXAMPLE_DIR)/%.c,$(EX_OBJ_DIR)/%.o,$(1))
+libs_objs   = $(patsubst $(LIBS_DIR)/%.c,$(EX_OBJ_DIR)/libs/%.o,$(1))
 DEMO_OBJ        := $(call ex_objs,$(EXAMPLE_DIR)/shared/cli_demo_setup.c)
-TELNET_OBJS     := $(call ex_objs,$(addprefix $(EXAMPLE_DIR)/win_linux/telnet/,cli_server_telnet.c cli_transport_telnet.c)) $(DEMO_OBJ)
+# The Telnet example: the adapter, and OpenTelnet's protocol and socket port
+TELNET_LIB_SRCS := $(TELNET_ADAPTER_DIR)/cli_transport_telnet.c \
+                   $(sort $(wildcard $(OTELNET_DIR)/src/*.c)) $(OTELNET_DIR)/ports/socket/otelnet_socket.c
+TELNET_OBJS     := $(call ex_objs,$(EXAMPLE_DIR)/win_linux/telnet/cli_server_telnet.c) \
+                   $(call libs_objs,$(TELNET_LIB_SRCS)) $(DEMO_OBJ)
+$(TELNET_OBJS): EXAMPLE_CFLAGS += -I$(TELNET_ADAPTER_DIR) -I$(OTELNET_DIR)/src -I$(OTELNET_DIR)/ports/socket
 TCP_OBJS        := $(call ex_objs,$(addprefix $(EXAMPLE_DIR)/win_linux/tcp/,cli_server_tcp.c cli_transport_tcp.c)) $(DEMO_OBJ)
 SERIAL_OBJS     := $(call ex_objs,$(addprefix $(EXAMPLE_DIR)/win_linux/serial/,cli_server_serial.c cli_transport_serial.c)) $(DEMO_OBJ)
 PIPE_OBJS       := $(call ex_objs,$(addprefix $(EXAMPLE_DIR)/win_linux/pipe/,cli_server_pipe.c cli_transport_pipe.c)) $(DEMO_OBJ)
@@ -452,6 +483,10 @@ $(EX_OBJ_DIR)/%.o: $(EXAMPLE_DIR)/%.c
 	@$(call mkdir_p,$(@D))
 	$(CC) $(EXAMPLE_CFLAGS) -MMD -MP -c $< -o $@
 
+$(EX_OBJ_DIR)/libs/%.o: $(LIBS_DIR)/%.c
+	@$(call mkdir_p,$(@D))
+	$(CC) $(EXAMPLE_CFLAGS) -MMD -MP -c $< -o $@
+
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 ifeq ($(PLATFORM),embedded-baremetal)
 	$(target_flags_required)
@@ -483,7 +518,7 @@ $(TELNET_BIN): $(TELNET_OBJS) $(LIB_OUT) $(LIB_RUNTIME) $(LINK_STAMP) | $(BIN_DI
 	$(CC) $(EXAMPLE_CFLAGS) $(LDFLAGS) $(TELNET_OBJS) $(LIB_LINK) $(PLAT_LIBS) $(MAP_FLAG)$(BUILD_DIR)/cli_server_telnet.map -o $@
 else
 cli_server_telnet telnet:
-	@$(call say,cli_server_telnet requires BUILD_EXAMPLE_TELNET=1.)
+	@$(call say,cli_server_telnet $(TELNET_OFF_WHY))
 	@exit 1
 endif
 
@@ -612,7 +647,7 @@ else
 endif
 else
 run-telnet:
-	@$(call say,run-telnet requires BUILD_EXAMPLE_TELNET=1.)
+	@$(call say,run-telnet $(TELNET_OFF_WHY))
 	@exit 1
 endif
 

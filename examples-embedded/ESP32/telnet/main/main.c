@@ -7,12 +7,6 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/select.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#include <unistd.h>
-#include <fcntl.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_system.h"
@@ -30,9 +24,13 @@
 #include "wifi_credentials.h"
 #include "wifi_conn_mgr.h"
 #include "wifi_conn_mgr_esp_idf.h"
+#include "otelnet_socket.h"
 #include "cli_demo_setup.h"
 
 #define CLI_TELNET_PORT 2323
+
+/* How long one accept waits for a client before the server loop waits again. */
+#define CLI_TELNET_ACCEPT_WAIT_MS 1000U
 
 /* The WiFi manager's task. Its stack holds the event callback's printf(); the callback logs
  * the stack's lowest free amount on the first connection and after each radio restart. */
@@ -47,7 +45,7 @@
 static wifi_conn_mgr_t s_wifi;
 
 static void telnet_serve(void);
-static void refuse_waiting_client(int listen_fd);
+static void refuse_waiting_clients(otelnet_socket_conn_t *listener);
 
 /* The manager's radio-restart count. */
 static uint32_t wifi_radio_restarts(void)
@@ -167,49 +165,29 @@ void app_main(void)
   }
 }
 
-/* The Telnet server, in app_main's task. The socket is bound to any address, so it is
- * opened at once and keeps working across reconnections (also with a new address). */
+/* The Telnet server, in app_main's task, on OpenTelnet's socket port. The socket is bound to
+ * any address, so it is opened at once and keeps working across reconnections (also with a
+ * new address). */
 static void telnet_serve(void)
 {
-  struct sockaddr_in addr = {
-      .sin_family = AF_INET,
-      .sin_port = htons(CLI_TELNET_PORT),
-      .sin_addr.s_addr = htonl(INADDR_ANY),
-  };
+  static otelnet_socket_conn_t listener;
+  static otelnet_socket_conn_t conn; /* the session's connection: it outlives the session */
   uint32_t session_restarts;
-  int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
-  bool listening = (listen_fd >= 0);
+  /* Backlog 1: a client that comes while a session runs is turned away (below). */
+  bool listening = (otelnet_socket_listen(&listener, CLI_TELNET_PORT, 1) == OTELNET_OK);
 
-  if (listening)
-  {
-    int opt = 1;
-    setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-    listening = (bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)) == 0 &&
-                 listen(listen_fd, 1) == 0);
-    if (!listening)
-    {
-      close(listen_fd);
-    }
-  }
   if (!listening)
   {
     printf("Telnet server could not listen on port %d\r\n", CLI_TELNET_PORT);
   }
 
-  /* One client at a time; when its session ends (disconnect) the next client is accepted. */
+  /* One client at a time; when its session ends (disconnect) the next client is accepted. A
+   * failed accept has already backed off in the port (persistent errors would spin). */
   while (listening)
   {
-    struct sockaddr_in client_addr;
-    socklen_t client_len = sizeof(client_addr);
-    int client_fd = accept(listen_fd, (struct sockaddr *)&client_addr, &client_len);
-
-    if (client_fd < 0)
+    if (otelnet_socket_accept(&listener, CLI_TELNET_ACCEPT_WAIT_MS, &conn) == 1)
     {
-      vTaskDelay(pdMS_TO_TICKS(100)); /* back off: persistent errors would spin */
-    }
-    else
-    {
-      cli_demo_setup(client_fd, &s_wifi);
+      cli_demo_setup(&conn, &s_wifi);
       session_restarts = wifi_radio_restarts();
       while (cli_demo_is_running() != 0U)
       {
@@ -225,7 +203,7 @@ static void telnet_serve(void)
         /* A session that has just ended frees the server: the waiting client is accepted next. */
         if (cli_demo_is_running() != 0U)
         {
-          refuse_waiting_client(listen_fd);
+          refuse_waiting_clients(&listener);
         }
         vTaskDelay(pdMS_TO_TICKS(10));
       }
@@ -235,20 +213,12 @@ static void telnet_serve(void)
 
 /* A client that connects while a session runs is closed at once: it would otherwise wait,
  * connected but unanswered, in the listen backlog until the session ends. */
-static void refuse_waiting_client(int listen_fd)
+static void refuse_waiting_clients(otelnet_socket_conn_t *listener)
 {
-  fd_set readable;
-  struct timeval no_wait = {0};
+  int32_t refused = otelnet_socket_refuse_waiting(listener);
 
-  FD_ZERO(&readable);
-  FD_SET(listen_fd, &readable);
-  if (select(listen_fd + 1, &readable, NULL, NULL, &no_wait) > 0)
+  for (int32_t i = 0; i < refused; i++)
   {
-    int extra_fd = accept(listen_fd, NULL, NULL);
-    if (extra_fd >= 0)
-    {
-      close(extra_fd);
-      printf("Rejected second Telnet client.\r\n");
-    }
+    printf("Rejected second Telnet client.\r\n");
   }
 }

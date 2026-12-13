@@ -38,9 +38,6 @@
 #else
 #include <WiFi.h>
 #endif
-#if defined(ARDUINO_ARCH_ESP32)
-#include <lwip/sockets.h> /* keepalive socket options */
-#endif
 
 //>! UNCOMMENT:: If you want to use your own configuration 'cli_config' present in your sketch dir.
 // Note: The use of "" instead of <> 
@@ -50,7 +47,11 @@
 #include <cli.h>
 #include <utils/cli_args_parse.h>
 
-#include "cli_transport_telnet.hpp"
+/* OpenTelnet (a copy of libs/opentelnet's src/, made by
+ * scripts/package-helpers/sync_arduino_lib.ps1): the Telnet protocol and its Arduino port,
+ * with one session at a time; and the Telnet transport over it (libs/cli_transport_telnet). */
+#include "src/opentelnet/otelnet_arduino.h"
+#include "src/opentelnet/cli_transport_telnet.h"
 
 /* The WiFi connection manager (a copy of libs/wifi_conn_mgr, made by
  * scripts/package-helpers/sync_arduino_lib.ps1). */
@@ -127,26 +128,11 @@
 #define CLI_TELNET_PORT 2323U
 #endif
 
-/* How long loop() waits before it begins the Telnet server again when the last begin()
- * didn't take (on the UNO R4, a module that didn't answer). */
-#ifndef CLI_TELNET_SERVER_RETRY_MS
-#define CLI_TELNET_SERVER_RETRY_MS 5000UL
-#endif
-
-/* Dead-client detection (TCP keepalive): a client that sends nothing for
- * CLI_TELNET_KEEPALIVE_IDLE_S is probed; when CLI_TELNET_KEEPALIVE_COUNT probes, sent
- * CLI_TELNET_KEEPALIVE_INTERVAL_S apart, go unanswered (powered off, out of range, its
- * WiFi dropped), the connection is dropped and the session ends, so the server is free for
- * the next client. A connected client answers the probes whether or not anyone types. */
-#ifndef CLI_TELNET_KEEPALIVE_IDLE_S
-#define CLI_TELNET_KEEPALIVE_IDLE_S 60
-#endif
-#ifndef CLI_TELNET_KEEPALIVE_INTERVAL_S
-#define CLI_TELNET_KEEPALIVE_INTERVAL_S 10
-#endif
-#ifndef CLI_TELNET_KEEPALIVE_COUNT
-#define CLI_TELNET_KEEPALIVE_COUNT 3
-#endif
+/* The server and its connections are OpenTelnet's Arduino port (src/opentelnet/otelnet_arduino.h):
+ * it begins listening once WiFi is connected (again every OTELNET_ARDUINO_SERVER_RETRY_MS
+ * while begin() doesn't take, as on an UNO R4 whose module didn't answer), and gives each
+ * client no Nagle delay and TCP keepalive (60 s idle, 3 probes 10 s apart, on the ESP32 and
+ * the Pico W), so a client that vanished is dropped and the server is free for the next. */
 
 #define CLI_STATS_PERIOD_MS 1000UL
 
@@ -193,10 +179,9 @@ typedef struct {
  *=======================================================================================*/
 
 static WiFiServer s_telnet_server((uint16_t)CLI_TELNET_PORT);
-static WiFiClient s_telnet_client;
+static otelnet_arduino_server_t s_server; /* one session at a time, around s_telnet_server */
+static otelnet_arduino_conn_t s_conn;     /* the session's connection */
 static bool s_client_active = false;
-static bool s_server_tried = false;      /* begin() called at least once */
-static uint32_t s_server_try_ms = 0;     /* millis() at the latest begin() */
 
 /* The WiFi connection, owned by the manager: joins, backoff, recovery and radio restarts. */
 static wifi_conn_mgr_t s_wifi;
@@ -206,7 +191,7 @@ static bool s_led_on = false;           /* the state the led command left the LE
 static demo_app_data_t s_app;
 static cli_struct_t s_cli;
 static cli_cmd_struct_t s_cmd_pool[CLI_MAX_COMMANDS];
-static cli_transport_telnet_ctx_t s_telnet_ctx;
+static cli_transport_telnet_t s_telnet; /* the connection as the engine's transport */
 static cli_transport_struct_t s_transport;
 static uint32_t s_session_id = 0;
 #if DEMO_HAS_BOARD_RESET
@@ -222,7 +207,7 @@ static uint32_t s_last_stats_ms = 0;
  *=======================================================================================*/
 static uint32_t wifi_radio_restarts(void);
 static void wifi_event(void *user, const wifi_conn_mgr_event_t *event);
-static void telnet_server_service(void);
+static void telnet_server_poll(void);
 
 static int8_t cmd_show_version(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
 static int8_t cmd_led(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
@@ -233,10 +218,9 @@ static int8_t cmd_add(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const
 static int8_t cmd_sub(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
 static void cli_register_commands(cli_struct_t *cli);
 
-static void telnet_demo_setup(WiFiClient *client);
+static void telnet_demo_setup(void);
 static void telnet_demo_poll(void);
 static void telnet_demo_shutdown(void);
-static void telnet_client_keepalive(WiFiClient &client);
 #if DEMO_HAS_BOARD_RESET
 static void board_reset(void);
 #endif
@@ -266,6 +250,9 @@ void setup(void) {
   Serial.println();
   Serial.println("OpenLibCLI Arduino Telnet demo");
 
+  otelnet_arduino_init(&s_conn);
+  otelnet_arduino_server_init(&s_server, &s_telnet_server);
+
   wifi_conn_mgr_port_t port;
   wifi_conn_mgr_config_t config;
 
@@ -292,34 +279,11 @@ void setup(void) {
 }
 
 void loop(void) {
-  WiFiClient incoming;
-
   /* Limits its own rate: on most passes it only reads the clock. */
   (void)wifi_conn_mgr_poll(&s_wifi);
 
   /* Until WiFi connects the server is not started: there is nothing to accept. */
-  telnet_server_service();
-  if (static_cast<bool>(s_telnet_server)) {
-    incoming = s_telnet_server.accept();
-  }
-  if (incoming) {
-    if (!s_client_active || !cli_transport_telnet_client_connected(&s_telnet_ctx)) {
-      if (s_client_active) {
-        s_telnet_client.stop();
-      }
-
-      s_telnet_client = incoming;
-      telnet_client_keepalive(s_telnet_client);
-      s_client_active = true;
-      telnet_demo_setup(&s_telnet_client);
-      s_session_restarts = wifi_radio_restarts();
-
-      Serial.println("Telnet client connected.");
-    } else {
-      incoming.stop();
-      Serial.println("Rejected second Telnet client.");
-    }
-  }
+  telnet_server_poll();
 
   if (s_client_active && (wifi_radio_restarts() != s_session_restarts)) {
     /* A radio restart since the session began: its connection is gone, so the session ends
@@ -367,24 +331,34 @@ static uint32_t wifi_radio_restarts(void) {
   return status.counters.radio_restarts;
 }
 
-/* The Telnet server listens while WiFi is connected; it is bound to any address, so it keeps
- * listening across reconnections. begin() is called once connected and, when it didn't take
- * (each core's server says whether it listens; on the UNO R4 a module that doesn't answer
- * leaves it unopened, WiFiServer.cpp), again every CLI_TELNET_SERVER_RETRY_MS. */
-static void telnet_server_service(void) {
-  uint32_t now = (uint32_t)millis();
-
-  if (!static_cast<bool>(s_telnet_server) && wifi_conn_mgr_is_connected(&s_wifi) &&
-      (!s_server_tried || ((uint32_t)(now - s_server_try_ms) >= CLI_TELNET_SERVER_RETRY_MS))) {
-    s_server_tried = true;
-    s_server_try_ms = now;
-    s_telnet_server.begin();
-    if (static_cast<bool>(s_telnet_server)) {
+/* The Telnet server (OpenTelnet's): it listens while WiFi is connected, bound to any address,
+ * so it keeps listening across reconnections. A client that comes while the session's client
+ * is still connected is turned away; one that comes after it has gone takes the session over
+ * (the port has then closed the old connection, and the new client is on s_conn). */
+static void telnet_server_poll(void) {
+  switch (otelnet_arduino_server_poll(&s_server, wifi_conn_mgr_is_connected(&s_wifi), &s_conn)) {
+    case OTELNET_ARDUINO_LISTENING:
       Serial.print("Telnet server listening on port ");
       Serial.println((uint16_t)CLI_TELNET_PORT);
-    } else {
+      break;
+    case OTELNET_ARDUINO_NOT_LISTENING:
       Serial.println("Telnet server did not start: trying again shortly.");
-    }
+      break;
+    case OTELNET_ARDUINO_CONNECTED:
+      if (s_client_active) {
+        cli_done(&s_cli); /* the old session; its connection is already closed */
+      }
+      telnet_demo_setup();
+      s_client_active = true;
+      s_session_restarts = wifi_radio_restarts();
+      Serial.println("Telnet client connected.");
+      break;
+    case OTELNET_ARDUINO_REFUSED:
+      Serial.println("Rejected second Telnet client.");
+      break;
+    default:
+      /* Nothing new. */
+      break;
   }
 }
 
@@ -602,66 +576,66 @@ static void cli_register_commands(cli_struct_t *cli) {
                        "Subtract two numbers (sub <a> <b>)");
 }
 
-static void telnet_demo_setup(WiFiClient *client) {
+static void telnet_demo_setup(void) {
   cli_platform_struct_t platform;
+  otelnet_io_t io;
 
-  if (client) {
-    cli_transport_telnet_init(&s_telnet_ctx, &s_transport, client);
-    (void)cli_telnet_negotiate(&s_telnet_ctx.telnet);
+  otelnet_arduino_attach(&s_conn, &s_telnet.srv.t, &io);
+  (void)cli_transport_telnet_init(&s_telnet, &s_transport, &io);
+  (void)otelnet_server_negotiate(&s_telnet.srv);
 
-    memset(&platform, 0, sizeof(platform));
-    platform.now_sec = arduino_now_sec;
-    platform.now_sec_ctx = NULL;
+  memset(&platform, 0, sizeof(platform));
+  platform.now_sec = arduino_now_sec;
+  platform.now_sec_ctx = NULL;
 #if CLI_ENABLE_TIMMING_STATS
-    platform.micros = arduino_micros;
-    platform.micros_ctx = NULL;
+  platform.micros = arduino_micros;
+  platform.micros_ctx = NULL;
 #endif
 
-    cli_init(&s_cli, "router", &s_transport, &platform, s_cmd_pool, (sizeof(s_cmd_pool) / sizeof(s_cmd_pool[0])));
-    /* The client's window width (NAWS) goes to the line editor, also after a resize. */
-    cli_telnet_set_session(&s_telnet_ctx.telnet, &s_cli);
+  cli_init(&s_cli, "router", &s_transport, &platform, s_cmd_pool, (sizeof(s_cmd_pool) / sizeof(s_cmd_pool[0])));
+  /* The client's window width (NAWS) goes to the line editor, also after a resize. */
+  cli_transport_telnet_set_session(&s_telnet, &s_cli);
 
-    /* Telnet clients (PuTTY, telnet) are ANSI/VT100 terminals: cursor-key editing, 'clear'. */
-    cli_set_ansi_supported(&s_cli, true);
+  /* Telnet clients (PuTTY, telnet) are ANSI/VT100 terminals: cursor-key editing, 'clear'. */
+  cli_set_ansi_supported(&s_cli, true);
 
-    /* 'exit' / 'quit' and the idle timeout restart the banner and login on the same
-     * connection. */
-    cli_set_exit_root_policy(&s_cli, CLI_EXIT_ROOT_POLICY_RESET_SESSION);
-    cli_set_quit_policy(&s_cli, CLI_QUIT_POLICY_RESET_SESSION);
-    cli_set_idle_timeout(&s_cli, 60);
-    cli_set_idle_timeout_mode(&s_cli, CLI_IDLE_TIMEOUT_POLICY_RESET_SESSION);
-    /* Too many failed logins lock input for a while instead of closing the connection. */
-    cli_set_auth_failure_mode(&s_cli, CLI_AUTH_FAILURE_MODE_LOCKOUT);
+  /* 'exit' / 'quit' and the idle timeout restart the banner and login on the same
+   * connection. */
+  cli_set_exit_root_policy(&s_cli, CLI_EXIT_ROOT_POLICY_RESET_SESSION);
+  cli_set_quit_policy(&s_cli, CLI_QUIT_POLICY_RESET_SESSION);
+  cli_set_idle_timeout(&s_cli, 60);
+  cli_set_idle_timeout_mode(&s_cli, CLI_IDLE_TIMEOUT_POLICY_RESET_SESSION);
+  /* Too many failed logins lock input for a while instead of closing the connection. */
+  cli_set_auth_failure_mode(&s_cli, CLI_AUTH_FAILURE_MODE_LOCKOUT);
 
-    s_session_id++;
-    memset(&s_app, 0, sizeof(s_app));
-    s_app.session_id = s_session_id;
-    s_app.rx_packets = 12345;
-    s_app.tx_packets = 11000;
-    cli_set_userdata(&s_cli, &s_app);
-	
+  s_session_id++;
+  memset(&s_app, 0, sizeof(s_app));
+  s_app.session_id = s_session_id;
+  s_app.rx_packets = 12345;
+  s_app.tx_packets = 11000;
+  cli_set_userdata(&s_cli, &s_app);
+
 #if CLI_ENABLE_BANNER
-    cli_set_banner(&s_cli, CLI_DEMO_BANNER_TELNET);
+  cli_set_banner(&s_cli, CLI_DEMO_BANNER_TELNET);
 #endif
 
 #if CLI_ENABLE_AUTH
-    cli_set_enable_secret(&s_cli, "cisco");
-    cli_add_user(&s_cli, "admin", "admin", CLI_PRIV_PRIVILEGED);
-    cli_require_authorization(&s_cli, true);
+  cli_set_enable_secret(&s_cli, "cisco");
+  cli_add_user(&s_cli, "admin", "admin", CLI_PRIV_PRIVILEGED);
+  cli_require_authorization(&s_cli, true);
 #endif
 
 #if CLI_ENABLE_MODE_NAMES
-    cli_set_mode_name(&s_cli, CLI_MODE_CONFIG, "config");
+  cli_set_mode_name(&s_cli, CLI_MODE_CONFIG, "config");
 #endif
 
-	cli_register_commands(&s_cli);
+  cli_register_commands(&s_cli);
 
-    cli_start(&s_cli);
-  }
+  cli_start(&s_cli);
 }
 
 static void telnet_demo_poll(void) {
-  if (cli_transport_telnet_client_connected(&s_telnet_ctx)) {
+  if (otelnet_arduino_connected(&s_conn)) {
     if (cli_session_engine(&s_cli) != CLI_OK) {
       telnet_demo_shutdown();
 #if DEMO_HAS_BOARD_RESET
@@ -698,33 +672,9 @@ static void telnet_demo_shutdown(void) {
   /* The session is over: drop the connection too, so the client is not left hanging and
    * the next client is accepted. */
   cli_done(&s_cli);
-  s_telnet_client.stop();
+  otelnet_arduino_close(&s_conn);
   s_client_active = false;
   Serial.println("Telnet session ended.");
-}
-
-/**
- * @brief Enable dead-client detection on @p client: a client that vanished without
- *        closing then reads as disconnected and its session ends (telnet_demo_poll()).
- *        Cores without a keepalive API leave the connection as it is.
- */
-static void telnet_client_keepalive(WiFiClient &client) {
-#if defined(ARDUINO_ARCH_RP2040)
-  client.keepAlive(CLI_TELNET_KEEPALIVE_IDLE_S, CLI_TELNET_KEEPALIVE_INTERVAL_S,
-                   CLI_TELNET_KEEPALIVE_COUNT);
-#elif defined(ARDUINO_ARCH_ESP32)
-  int on = 1;
-  int keep_idle = CLI_TELNET_KEEPALIVE_IDLE_S;
-  int keep_interval = CLI_TELNET_KEEPALIVE_INTERVAL_S;
-  int keep_count = CLI_TELNET_KEEPALIVE_COUNT;
-
-  (void)client.setSocketOption(SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
-  (void)client.setSocketOption(IPPROTO_TCP, TCP_KEEPIDLE, &keep_idle, sizeof(keep_idle));
-  (void)client.setSocketOption(IPPROTO_TCP, TCP_KEEPINTVL, &keep_interval, sizeof(keep_interval));
-  (void)client.setSocketOption(IPPROTO_TCP, TCP_KEEPCNT, &keep_count, sizeof(keep_count));
-#else
-  (void)client;
-#endif
 }
 
 static uint32_t arduino_now_sec(void *ctx) {

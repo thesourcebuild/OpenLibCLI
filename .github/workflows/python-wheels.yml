@@ -1,7 +1,8 @@
 name: Python wheels
 
 # The Python bindings (bindings/python) compile the engine from cli/, so a change to either
-# rebuilds them.
+# rebuilds them. Their tests use the Telnet example's OpenTelnet (libs/opentelnet, a git
+# submodule), so a change to it does too.
 on:
   push:
     branches:
@@ -9,12 +10,16 @@ on:
     paths:
       - "bindings/python/**"
       - "cli/**"
+      - "libs/**"
+      - ".gitmodules"
       - "version"
       - ".github/workflows/python-wheels.yml"
   pull_request:
     paths:
       - "bindings/python/**"
       - "cli/**"
+      - "libs/**"
+      - ".gitmodules"
       - "version"
       - ".github/workflows/python-wheels.yml"
   # A tag push builds the wheels through workflow-release.yml. (A "release: published"
@@ -35,7 +40,10 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
+      # With the submodules: the tests run the Telnet example's transport over OpenTelnet
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       # One py3-none wheel per platform (the library is loaded with ctypes): cibuildwheel
       # builds it once and tests it on every Python it selects (requires-python >= 3.9).

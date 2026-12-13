@@ -3,7 +3,9 @@
  * @brief OpenLibCLI Telnet server example.
  *
  * Listens on TCP port 2323 by default and serves a CLI
- * session for each incoming TCP connection.
+ * session for each incoming TCP connection, one at a time. The Telnet protocol and the
+ * sockets are OpenTelnet's (libs/opentelnet: its socket port); libs/cli_transport_telnet
+ * makes the connection the session's transport.
  *
  * @copyright Copyright (c) 2026 thesourcebuild and Muhammad Hassaan Shah
  *
@@ -17,6 +19,7 @@
 #include "../../shared/cli_demo_setup.h"
 #include <utils/cli_args_parse.h>
 #include "cli_transport_telnet.h"
+#include "otelnet_socket.h"
 #include "cli_server_telnet.h"
 
 #include <stdio.h>
@@ -75,7 +78,7 @@ static demo_app_data_struct_t s_app;
 #if CLI_ENABLE_TIMMING_STATS
 static uint32_t server_micros(void *ctx);
 #endif
-static int8_t cli_server_loop(cli_struct_t *cli, cli_transport_telnet_ctx_t *telnet_ctx);
+static int8_t cli_server_loop(cli_struct_t *cli, const otelnet_socket_conn_t *conn);
 
 /*=======================================================================================
  * Public Functions
@@ -96,8 +99,8 @@ static int8_t cli_server_loop(cli_struct_t *cli, cli_transport_telnet_ctx_t *tel
 int main(int argc, char *argv[]) {
   uint16_t port = TELNET_SERVER_DEFAULT_PORT;
   int result = 0;
-
-  int32_t listen_fd = CLI_TELNET_INVALID_SOCKET;
+  bool listening = false;
+  otelnet_socket_conn_t listener;
 
   if (argc > 1 && (!parse_u16(argv[1], &port) || port == 0U)) {
     /* 0 would bind a random ephemeral port; anything else invalid must not be guessed at. */
@@ -109,12 +112,12 @@ int main(int argc, char *argv[]) {
      * not kill the server. */
     signal(SIGPIPE, SIG_IGN);
 #endif
-    listen_fd = cli_transport_telnet_listen(port);
+    listening = (otelnet_socket_listen(&listener, port, TELNET_SERVER_BACKLOG) == OTELNET_OK);
   }
 
   if (result != 0) {
     /* Invalid arguments: reported above. */
-  } else if (listen_fd < 0) {
+  } else if (!listening) {
     fprintf(stderr, "Failed to listen on port %u\n", port);
     result = 1;
   } else {
@@ -128,19 +131,25 @@ int main(int argc, char *argv[]) {
     uint32_t session_num = 0;
 
     while (true) {
-      int32_t client_fd = cli_transport_telnet_accept(listen_fd);
-      if (client_fd < 0) {
+      otelnet_socket_conn_t conn;
+      /* 1: a client; 0: none came within the wait (wait again); OTELNET_ERR: the accept
+       * failed, and the port has backed off (persistent errors, e.g. EMFILE, would spin). */
+      int32_t accepted = otelnet_socket_accept(&listener, (uint32_t)CLI_TRANSPORT_POLL_MS, &conn);
+
+      if (accepted < 0) {
         fprintf(stderr, "accept() failed\n");
-        cli_sleep_ms(100U); /* back off: persistent errors (e.g. EMFILE) would spin */
-      } else {
+      } else if (accepted > 0) {
 
         printf("Client connected (session %u)\n", ++session_num);
         fflush(stdout);
 
-        static cli_transport_telnet_ctx_t telnet_ctx;
+        static cli_transport_telnet_t telnet;
         static cli_transport_struct_t transport;
-        cli_transport_telnet_init(&telnet_ctx, &transport, client_fd);
-        (void)cli_telnet_negotiate(&telnet_ctx.telnet);
+        otelnet_io_t io;
+
+        otelnet_socket_attach(&conn, &telnet.srv.t, &io);
+        (void)cli_transport_telnet_init(&telnet, &transport, &io);
+        (void)otelnet_server_negotiate(&telnet.srv);
 
 #if CLI_ENABLE_TIMMING_STATS
         cli_platform_struct_t platform = {0};
@@ -151,7 +160,7 @@ int main(int argc, char *argv[]) {
         cli_init(&demo_cli, "router", &transport, NULL, demo_cmd_pool, CLI_MAX_COMMANDS);
 #endif
         /* The client's window width (NAWS) goes to the line editor, also after a resize. */
-        cli_telnet_set_session(&telnet_ctx.telnet, &demo_cli);
+        cli_transport_telnet_set_session(&telnet, &demo_cli);
 
         //>! These are the defaults. For demonstration setting them explicitly here.
         cli_set_exit_root_policy(&demo_cli, CLI_EXIT_ROOT_POLICY_CLOSE_SESSION);
@@ -167,7 +176,7 @@ int main(int argc, char *argv[]) {
         /* One client at a time: an idle connection is closed so the next client can get in. */
         cli_set_idle_timeout_mode(&demo_cli, CLI_IDLE_TIMEOUT_POLICY_CLOSE);
 
-        int8_t rc = cli_server_loop(&demo_cli, &telnet_ctx);
+        int8_t rc = cli_server_loop(&demo_cli, &conn);
 
 #if CLI_ENABLE_TIMMING_STATS
         cli_tick_stats_struct_t stats;
@@ -180,7 +189,9 @@ int main(int argc, char *argv[]) {
         fflush(stdout);
 
         cli_done(&demo_cli);
-        cli_transport_telnet_close(client_fd);
+        otelnet_socket_close(&conn);
+      } else {
+        /* Nobody came: wait again. */
       }
     }
   }
@@ -195,19 +206,20 @@ int main(int argc, char *argv[]) {
 /**
  * @brief Blocking session loop runs @c cli_session_engine() until exit.
  *
- * @param[in] cli         Active CLI session.
- * @param[in] telnet_ctx  The session's Telnet connection (waited on for input).
+ * @param[in] cli   Active CLI session.
+ * @param[in] conn  The session's connection (waited on for input).
  *
  * @return @c CLI_ERR_QUIT on clean exit, @c CLI_ERR on transport error.
  */
-static int8_t cli_server_loop(cli_struct_t *cli, cli_transport_telnet_ctx_t *telnet_ctx) {
+static int8_t cli_server_loop(cli_struct_t *cli, const otelnet_socket_conn_t *conn) {
   cli_start(cli);
   int8_t rc;
   while (1) {
-    /* Wait up to a second for input (timers still run in between). Not before the banner
-     * and the first prompt, which are shown at once. */
+    /* Wait up to a second for input (timers still run in between); at once while input
+     * waits to be decoded. Not before the banner and the first prompt, which are shown at
+     * once. */
     if (cli_get_session_state(cli) == CLI_SESSION_RUN) {
-      (void)cli_transport_telnet_wait(telnet_ctx, (uint32_t)CLI_TRANSPORT_POLL_MS);
+      (void)otelnet_socket_wait(conn, (uint32_t)CLI_TRANSPORT_POLL_MS);
     }
     rc = cli_session_engine(cli);
     if (rc != CLI_OK) {

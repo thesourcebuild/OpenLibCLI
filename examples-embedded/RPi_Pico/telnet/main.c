@@ -3,7 +3,7 @@
 #include "pico/stdlib.h"
 #include "pico/cyw43_arch.h"
 #include "pico/stdio_usb.h"
-#include "lwip/tcp.h"
+#include "otelnet_pico_w.h"
 #include "cli_demo_setup.h"
 /* Your network, in a file git ignores: copy wifi_credentials.example.h to wifi_credentials.h. */
 #if defined(__has_include)
@@ -22,12 +22,17 @@
 #define CLI_SERVER_RETRY_DELAY_MS 1000U
 #endif
 
-/* A client that connects while a session runs waits up to this long for the session slot.
- * Meanwhile the session's client is probed: one that has dropped the connection (typically
- * the same user reconnecting after an outage) answers with a reset, the session ends and the
- * waiting client takes over. A session whose client is still there keeps the slot. */
-#ifndef CLI_TELNET_PENDING_TIMEOUT_MS
-#define CLI_TELNET_PENDING_TIMEOUT_MS 2000U
+/* One session at a time, OpenTelnet's Pico W server (libs/opentelnet): a client that connects
+ * while a session runs waits up to OTELNET_PICO_TAKEOVER_MS (2 s) for the session. Meanwhile
+ * the session's client is probed: one that has dropped the connection (typically the same
+ * user reconnecting after an outage) answers with a reset, the session ends and the waiting
+ * client takes over. A session whose client is still there keeps it. */
+
+/* Received bytes not yet taken by the CLI. The receive window is reopened only as the CLI
+ * takes them, so the client never has more than TCP_WND bytes outstanding: a ring of that
+ * size always has room, and lwIP's packet buffers are freed on arrival. */
+#ifndef CLI_TELNET_RX_RING_SIZE
+#define CLI_TELNET_RX_RING_SIZE TCP_WND
 #endif
 
 /* At boot, wait this long for a USB serial monitor so the first prints are visible. */
@@ -46,19 +51,17 @@
 /* Telnet server / CLI session states, advanced by cli_task() without ever blocking. */
 typedef enum
 {
-  CLI_TASK_SERVER_START, /* create the telnet listen PCB */
-  CLI_TASK_SERVER_RETRY, /* the listen PCB could not be created: wait, then try again */
-  CLI_TASK_LISTENING,    /* waiting for a client (accepted by accept_cb() in the background) */
+  CLI_TASK_SERVER_START, /* start listening */
+  CLI_TASK_SERVER_RETRY, /* listening could not start: wait, then try again */
+  CLI_TASK_LISTENING,    /* waiting for a client (accepted in the background) */
   CLI_TASK_SESSION       /* CLI session running */
 } cli_task_state_t;
 
-static struct tcp_pcb *s_server_pcb = NULL;
-
-/* The client waiting for the session slot (changed under the lwIP lock), when it arrived,
- * and whether the session's client still has to be probed for it. */
-static struct tcp_pcb *volatile s_pending_pcb = NULL;
-static volatile uint32_t s_pending_ms = 0U;
-static volatile bool s_pending_probe_due = false;
+/* The server, and the session's connection with its receive ring. */
+static uint8_t s_ring[CLI_TELNET_RX_RING_SIZE];
+static otelnet_pico_conn_t s_conn;
+static otelnet_pico_server_t s_server;
+static bool s_server_started = false;
 
 /* The WiFi connection, owned by the manager: joins, backoff, recovery and radio restarts. */
 static wifi_conn_mgr_t s_wifi;
@@ -78,153 +81,6 @@ static bool s_diag_scanning = false;
 static inline uint32_t millis(void)
 {
   return to_ms_since_boot(get_absolute_time());
-}
-
-/*---------------------------------------------------------------------------------------
- * Waiting client (lwIP context unless noted)
- *-------------------------------------------------------------------------------------*/
-
-/* Close a waiting client's connection; nothing calls back for it afterwards. Returns
- * ERR_ABRT when it had to be aborted (an lwIP callback must then return that). */
-static err_t pending_close(struct tcp_pcb *pcb)
-{
-  err_t result = ERR_OK;
-
-  tcp_arg(pcb, NULL);
-  tcp_recv(pcb, NULL);
-  tcp_err(pcb, NULL);
-  if (tcp_close(pcb) != ERR_OK)
-  {
-    tcp_abort(pcb); /* out of memory for the FIN: drop the connection instead */
-    result = ERR_ABRT;
-  }
-
-  return result;
-}
-
-/* Input from the waiting client is refused, so lwIP keeps it and delivers it again later:
- * once the client has the slot, to the session's transport. A close ends the wait. */
-static err_t pending_recv_cb(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
-{
-  err_t result = ERR_MEM;
-
-  (void)arg;
-  (void)err;
-  if (p == NULL)
-  {
-    s_pending_pcb = NULL;
-    result = pending_close(pcb);
-  }
-
-  return result;
-}
-
-/* The waiting client reset the connection; lwIP has already freed it. */
-static void pending_err_cb(void *arg, err_t err)
-{
-  (void)arg;
-  (void)err;
-  s_pending_pcb = NULL;
-}
-
-/* Main loop: give the slot to the waiting client once the session has ended. Attaching it
- * replaces its callbacks with the transport's, which then receives the input held back. */
-static void pending_promote(void)
-{
-  struct tcp_pcb *pcb;
-
-  cyw43_arch_lwip_begin();
-  pcb = s_pending_pcb;
-  if (pcb != NULL)
-  {
-    s_pending_pcb = NULL;
-    s_pending_probe_due = false;
-    if (cli_demo_accept(pcb))
-    {
-      printf("Client connected\n");
-    }
-    else
-    {
-      /* Not reached: called only with the slot free, and accept_cb() lets nobody take the
-       * slot while a client waits. */
-      (void)pending_close(pcb);
-    }
-  }
-  cyw43_arch_lwip_end();
-}
-
-/* Main loop: the session's client did not drop the connection, so the session keeps the
- * slot and the waiting client is turned away. */
-static void pending_refuse(void)
-{
-  struct tcp_pcb *pcb;
-
-  cyw43_arch_lwip_begin();
-  pcb = s_pending_pcb;
-  if (pcb != NULL)
-  {
-    s_pending_pcb = NULL;
-    s_pending_probe_due = false;
-    (void)pending_close(pcb);
-    printf("Waiting client refused: the current session is still active\n");
-  }
-  cyw43_arch_lwip_end();
-}
-
-/* Main loop, while a session runs and a client waits: probe the session's client once,
- * then give it CLI_TELNET_PENDING_TIMEOUT_MS to answer with a reset (which ends the
- * session, and LISTENING then promotes the waiting client). */
-static void pending_check(void)
-{
-  if (s_pending_probe_due)
-  {
-    s_pending_probe_due = false;
-    cli_demo_probe();
-  }
-  else if ((uint32_t)(millis() - s_pending_ms) >= CLI_TELNET_PENDING_TIMEOUT_MS)
-  {
-    pending_refuse();
-  }
-  else
-  {
-    /* Waiting for the probe's outcome. */
-  }
-}
-
-static err_t accept_cb(void *arg, struct tcp_pcb *client_pcb, err_t err)
-{
-  err_t result = ERR_OK;
-
-  (void)arg;
-  if (err != ERR_OK || client_pcb == NULL)
-  {
-    result = ERR_VAL;
-  }
-  else if (s_pending_pcb == NULL && cli_demo_accept(client_pcb))
-  {
-    /* The connection's callbacks are registered: cli_task() starts the session. */
-    printf("Client connected\n");
-  }
-  else if (s_pending_pcb == NULL)
-  {
-    /* A session runs: this client waits while cli_task() checks the session's client. Its
-     * callbacks are in place before lwIP can report anything for the connection. */
-    tcp_arg(client_pcb, NULL);
-    tcp_recv(client_pcb, pending_recv_cb);
-    tcp_err(client_pcb, pending_err_cb);
-    s_pending_ms = millis();
-    s_pending_probe_due = true;
-    s_pending_pcb = client_pcb;
-    printf("Client waiting: checking the current session\n");
-  }
-  else
-  {
-    /* A client already waits (it goes first): refuse this one. */
-    tcp_abort(client_pcb);
-    result = ERR_ABRT;
-  }
-
-  return result;
 }
 
 /*---------------------------------------------------------------------------------------
@@ -340,47 +196,16 @@ static void wifi_event(void *user, const wifi_conn_mgr_event_t *event)
  * Telnet server and CLI sessions
  *-------------------------------------------------------------------------------------*/
 
-/* Create the telnet listen PCB. It is bound to any address, so it can be created before
- * WiFi is up and keeps working across a rejoin (also with a new IP). Every failure path
- * frees the PCB, so a failed start can simply be retried. */
+/* Start listening (OpenTelnet's Pico W server). The listener is bound to any address, so it
+ * can start before WiFi is up and keeps working across a rejoin (also with a new IP). A
+ * failed start leaves nothing behind, so it can simply be retried. */
 static bool telnet_server_start(void)
 {
-  bool listening = false;
-  struct tcp_pcb *pcb;
-
-  cyw43_arch_lwip_begin();
-  pcb = tcp_new_ip_type(IPADDR_TYPE_ANY);
-  if (pcb == NULL)
-  {
-    printf("tcp_new failed\n");
-  }
-  else
-  {
-    err_t err = tcp_bind(pcb, IP_ANY_TYPE, CLI_TELNET_PORT);
-    if (err != ERR_OK)
-    {
-      printf("tcp_bind failed: %d\n", err);
-      tcp_close(pcb);
-    }
-    else
-    {
-      s_server_pcb = tcp_listen_with_backlog(pcb, 1);
-      if (s_server_pcb == NULL)
-      {
-        printf("tcp_listen failed\n");
-        tcp_close(pcb); /* not freed by a failed tcp_listen() */
-      }
-      else
-      {
-        tcp_accept(s_server_pcb, accept_cb);
-        listening = true;
-      }
-    }
-  }
-  cyw43_arch_lwip_end();
+  bool listening = (otelnet_pico_server_start(&s_server, CLI_TELNET_PORT, &s_conn) == OTELNET_OK);
 
   if (listening)
   {
+    s_server_started = true;
     printf("Telnet server listening on port %u\n", CLI_TELNET_PORT);
   }
 
@@ -420,21 +245,13 @@ static void cli_task(void)
     break;
 
   case CLI_TASK_LISTENING:
-    if (cli_demo_client_waiting())
+    if (otelnet_pico_server_poll(&s_server) == OTELNET_PICO_CONNECTED)
     {
-      /* A client is attached (by accept_cb(), or promoted below): start its session. */
-      cli_demo_setup(&s_wifi);
+      /* A client has the session (it came, or it waited for the one before): start it. */
+      printf("Client connected\n");
+      cli_demo_setup(&s_conn, &s_wifi);
       s_session_restarts = wifi_radio_restarts();
       cli_set_state(CLI_TASK_SESSION);
-    }
-    else if (s_pending_pcb != NULL)
-    {
-      /* The slot is free and a client waited for it: its session starts on the next pass. */
-      pending_promote();
-    }
-    else
-    {
-      /* Nobody connected. */
     }
     break;
 
@@ -449,23 +266,24 @@ static void cli_task(void)
     }
     if (cli_demo_is_running() == 0U)
     {
-      /* Closed by cli_demo_shutdown(), which also frees the slot for the next client. */
+      /* Closed by cli_demo_shutdown(), which also frees the session for the next client. */
       printf("Client disconnected\n");
       cli_set_state(CLI_TASK_LISTENING);
     }
-    else if (s_pending_pcb != NULL)
+    else if (otelnet_pico_server_poll(&s_server) == OTELNET_PICO_REFUSED)
     {
-      pending_check();
+      /* A client came, and the session's client answered the probe: it keeps the session. */
+      printf("Waiting client refused: the current session is still active\n");
     }
     else
     {
-      /* Session running, nobody waiting. */
+      /* Session running; a client that came meanwhile is handled by the server. */
     }
     break;
 
   default:
-    /* Unreachable: resume from what actually exists, so the listen PCB is never created twice. */
-    if (s_server_pcb == NULL)
+    /* Unreachable: resume from what actually exists, so the server is never started twice. */
+    if (!s_server_started)
     {
       cli_set_state(CLI_TASK_SERVER_START);
     }
@@ -501,6 +319,7 @@ int main(void)
   }
   else
   {
+    otelnet_pico_init(&s_conn, s_ring, sizeof(s_ring));
     wifi_conn_mgr_pico_w_port(&port);
     if (!wifi_conn_mgr_init(&s_wifi, &port, NULL, CLI_WIFI_SSID, CLI_WIFI_PASSWORD))
     {

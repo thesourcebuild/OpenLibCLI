@@ -140,8 +140,31 @@ endif()
 set(CLI_SOURCES
     cli/cli.c
     cli/utils/cli_args_parse.c
-    cli/utils/cli_telnet.c
 )
+
+# =========================================================================
+#  OpenTelnet (libs/opentelnet, a git submodule): the Telnet protocol and its socket port,
+#  for the Telnet example and its transport's test only; the library never uses it. Added
+#  only when one of them is built, so the library builds without the submodule.
+# =========================================================================
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/libs/opentelnet/CMakeLists.txt")
+    set(CLI_HAS_OPENTELNET ON)
+else()
+    set(CLI_HAS_OPENTELNET OFF)
+endif()
+if(NOT CMAKE_CROSSCOMPILING AND NOT CLI_HAS_OPENTELNET)
+    if(BUILD_EXAMPLE_TELNET)
+        message(FATAL_ERROR "BUILD_EXAMPLE_TELNET needs OpenTelnet, the git submodule "
+                            "libs/opentelnet: run git submodule update --init")
+    endif()
+    if(BUILD_TESTING)
+        message(WARNING "OpenTelnet (the git submodule libs/opentelnet) is missing, so the "
+                        "Telnet transport's test is left out: run git submodule update --init")
+    endif()
+endif()
+if(NOT CMAKE_CROSSCOMPILING AND CLI_HAS_OPENTELNET AND (BUILD_EXAMPLE_TELNET OR BUILD_TESTING))
+    add_subdirectory(libs/opentelnet)
+endif()
 
 # =========================================================================
 #  Static library  (opt-in via BUILD_LIB_STATIC; the only library without shared support)
@@ -221,22 +244,16 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(fuzz_cli_engine PRIVATE ${PLATFORM_LIBS})
     add_test(NAME cli_engine_fuzz COMMAND fuzz_cli_engine)
 
-    # Telnet protocol (cli/utils/cli_telnet) on a fake connection: no sockets.
-    add_executable(test_cli_telnet
-        tests/test_cli_telnet.c
-        ${CLI_SOURCES})
-    target_include_directories(test_cli_telnet PRIVATE cli)
-    target_link_libraries(test_cli_telnet PRIVATE ${PLATFORM_LIBS})
-    add_test(NAME cli_telnet COMMAND test_cli_telnet)
-
-    # Telnet transport (examples/win_linux/telnet) over a loopback TCP connection.
-    add_executable(test_telnet_transport
-        tests/test_telnet_transport.c
-        examples/win_linux/telnet/cli_transport_telnet.c
-        ${CLI_SOURCES})
-    target_include_directories(test_telnet_transport PRIVATE cli examples/win_linux/telnet)
-    target_link_libraries(test_telnet_transport PRIVATE ${PLATFORM_LIBS})
-    add_test(NAME telnet_transport COMMAND test_telnet_transport)
+    # Telnet transport (libs/cli_transport_telnet over OpenTelnet) on a fake connection.
+    if(CLI_HAS_OPENTELNET)
+        add_executable(test_cli_transport_telnet
+            libs/cli_transport_telnet/tests/test_cli_transport_telnet.c
+            libs/cli_transport_telnet/cli_transport_telnet.c
+            ${CLI_SOURCES})
+        target_include_directories(test_cli_transport_telnet PRIVATE cli libs/cli_transport_telnet)
+        target_link_libraries(test_cli_transport_telnet PRIVATE otelnet ${PLATFORM_LIBS})
+        add_test(NAME cli_transport_telnet COMMAND test_cli_transport_telnet)
+    endif()
 endif()
 
 # =========================================================================
@@ -254,9 +271,10 @@ if(NOT CMAKE_CROSSCOMPILING)
     if(BUILD_EXAMPLE_TELNET)
         add_executable(cli_server_telnet
             examples/win_linux/telnet/cli_server_telnet.c
-            examples/win_linux/telnet/cli_transport_telnet.c
+            libs/cli_transport_telnet/cli_transport_telnet.c
             ${DEMO_SHARED})
-        target_link_libraries(cli_server_telnet PRIVATE ${CLI_LIB_TARGET})
+        target_include_directories(cli_server_telnet PRIVATE libs/cli_transport_telnet)
+        target_link_libraries(cli_server_telnet PRIVATE ${CLI_LIB_TARGET} otelnet_socket)
         if(TARGET cli_server_telnet)
             target_link_options(cli_server_telnet PRIVATE
                 "$<$<C_COMPILER_ID:MSVC>:/MAP:${CLI_OUT_DIR}/cli_server_telnet.map>"
@@ -340,8 +358,8 @@ endif()
 # =========================================================================
 if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
     set(CLI_LTO_TARGETS)
-    foreach(_t cli_shared test_cli_args_parse test_cli_engine fuzz_cli_engine test_cli_telnet
-               test_telnet_transport
+    foreach(_t cli_shared test_cli_args_parse test_cli_engine fuzz_cli_engine
+               test_cli_transport_telnet
                cli_server_telnet cli_server_tcp cli_server_serial cli_server_pipe
                cli_server_unix_socket)
         if(TARGET ${_t})
