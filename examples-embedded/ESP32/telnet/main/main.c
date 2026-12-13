@@ -22,6 +22,9 @@
 #endif
 #endif
 #include "wifi_credentials.h"
+#if !defined(CLI_WIFI_SSID) || !defined(CLI_WIFI_PASSWORD)
+#error "wifi_credentials.h must define CLI_WIFI_SSID and CLI_WIFI_PASSWORD, as wifi_credentials.example.h does"
+#endif
 #include "wifi_conn_mgr.h"
 #include "wifi_conn_mgr_esp_idf.h"
 #include "otelnet_socket.h"

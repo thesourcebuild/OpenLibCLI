@@ -7,6 +7,13 @@ build/
 bin/
 obj/
 
+# Your own CMake presets (the SDK and toolchain paths of your machine), next to CMakePresets.json
+CMakeUserPresets.json
+
+# ESP-IDF's component manager: the components it fetches for the ESP32 presets
+# (CMakePresets.json), into the folder of the project
+/managed_components/
+
 # Compiled object files
 *.o
 *.obj

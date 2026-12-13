@@ -1,4 +1,114 @@
 cmake_minimum_required(VERSION 3.14)
+
+# =========================================================================
+#  The platform. OpenLibCLI's own project builds for one of four
+#  (CMakePresets.json names each build):
+#   - ESP-IDF, when ESP_PLATFORM is set (idf.py and the ESP-IDF VS Code
+#     extension set it): the ESP32 example OPENLIBCLI_ESP32_EXAMPLE, as its
+#     folder (examples-embedded/ESP32/<example>) builds it. An ESP-IDF
+#     project is one application, so it is one example per build.
+#   - The Pico SDK, when PICO_BOARD is set (pico, pico_w, pico2, pico2_w):
+#     the Raspberry Pi Pico examples, Telnet on the W boards only.
+#   - An STM32, when OPENLIBCLI_STM32_EXAMPLE is set, with the example's
+#     toolchain file: that STM32 example, as its folder
+#     (examples-embedded/STM32/<example>) builds it.
+#   - Otherwise the host: the library, and the tests and examples chosen
+#     below.
+#  A project that adds OpenLibCLI with add_subdirectory() gets the library,
+#  whatever it builds for.
+# =========================================================================
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    if(ESP_PLATFORM)
+        cmake_minimum_required(VERSION 3.22)
+        # No default: a build of another kind (desktop, Pico) that ESP-IDF's tools run stops
+        # here instead of turning into an ESP-IDF build of some example.
+        set(OPENLIBCLI_ESP32_EXAMPLES serial telnet)
+        set(OPENLIBCLI_ESP32_EXAMPLE "" CACHE STRING "The ESP32 example to build")
+        set_property(CACHE OPENLIBCLI_ESP32_EXAMPLE PROPERTY STRINGS ${OPENLIBCLI_ESP32_EXAMPLES})
+        if(NOT OPENLIBCLI_ESP32_EXAMPLE IN_LIST OPENLIBCLI_ESP32_EXAMPLES)
+            message(FATAL_ERROR "OPENLIBCLI_ESP32_EXAMPLE is \"${OPENLIBCLI_ESP32_EXAMPLE}\": an "
+                                "ESP-IDF build of OpenLibCLI's folder is one of its ESP32 "
+                                "examples, chosen by its preset (idf.py --preset esp32-serial or "
+                                "esp32-telnet; in the ESP-IDF extension, ESP-IDF: Select Project "
+                                "Configuration). ${CMAKE_BINARY_DIR} is now an ESP-IDF build "
+                                "directory: if it is meant for another platform, delete it.")
+        endif()
+        if(NOT DEFINED ENV{IDF_PATH})
+            message(FATAL_ERROR "IDF_PATH is not set: build the ESP32 examples in ESP-IDF's "
+                                "environment (idf.py, the ESP-IDF extension, or a shell that ran "
+                                "ESP-IDF's export script)")
+        endif()
+        set(OPENLIBCLI_ESP32_DIR
+            ${CMAKE_CURRENT_SOURCE_DIR}/examples-embedded/ESP32/${OPENLIBCLI_ESP32_EXAMPLE})
+        # The example's configuration defaults, which its folder's build reads from there.
+        # Before project.cmake, which guesses the target from them.
+        set(SDKCONFIG_DEFAULTS ${OPENLIBCLI_ESP32_DIR}/sdkconfig.defaults)
+        include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+        # The example's main component, and the components its folder's CMakeLists.txt adds.
+        set(EXTRA_COMPONENT_DIRS ${OPENLIBCLI_ESP32_DIR}/main)
+        if(OPENLIBCLI_ESP32_EXAMPLE STREQUAL "telnet")
+            # The WiFi connection manager and OpenTelnet, git submodules
+            set(OPENLIBCLI_ESP32_SUBMODULE_COMPONENTS
+                ${CMAKE_CURRENT_SOURCE_DIR}/examples-embedded/libs/wifi_conn_mgr/ports/esp_idf/wifi_conn_mgr
+                ${CMAKE_CURRENT_SOURCE_DIR}/libs/opentelnet/ports/esp_idf/otelnet)
+            foreach(component_dir IN LISTS OPENLIBCLI_ESP32_SUBMODULE_COMPONENTS)
+                if(NOT EXISTS ${component_dir}/CMakeLists.txt)
+                    message(FATAL_ERROR "The Telnet example needs the git submodules "
+                                        "wifi_conn_mgr and OpenTelnet: run git submodule update "
+                                        "--init in OpenLibCLI's folder")
+                endif()
+            endforeach()
+            list(APPEND EXTRA_COMPONENT_DIRS ${OPENLIBCLI_ESP32_SUBMODULE_COMPONENTS})
+        endif()
+        # The component manager's lock file (espressif/led_strip) is the example's own.
+        idf_build_set_property(DEPENDENCIES_LOCK ${OPENLIBCLI_ESP32_DIR}/dependencies.lock)
+        # "Trim" the build: main, and what it needs.
+        idf_build_set_property(MINIMAL_BUILD ON)
+        project(OpenLibCLI)
+        return()
+    elseif(PICO_BOARD)
+        # The Pico SDK of PICO_SDK_PATH (the environment's or -D), or else the SDK, toolchain
+        # and picotool the Pico VS Code extension installs. Chosen at the first configure and
+        # kept, since the SDK caches PICO_SDK_PATH itself.
+        if(NOT DEFINED CACHE{OPENLIBCLI_PICO_VSCODE_SDK})
+            if(PICO_SDK_PATH OR DEFINED ENV{PICO_SDK_PATH})
+                set(OPENLIBCLI_PICO_VSCODE_SDK_DEFAULT OFF)
+            else()
+                set(OPENLIBCLI_PICO_VSCODE_SDK_DEFAULT ON)
+            endif()
+            set(OPENLIBCLI_PICO_VSCODE_SDK ${OPENLIBCLI_PICO_VSCODE_SDK_DEFAULT} CACHE BOOL
+                "Build with the Pico SDK, toolchain and picotool of the Raspberry Pi Pico VS Code extension")
+        endif()
+        if(OPENLIBCLI_PICO_VSCODE_SDK)
+            include(${CMAKE_CURRENT_SOURCE_DIR}/examples-embedded/RPi_Pico/cmake/pico_vscode.cmake)
+        endif()
+        # Pull in the Raspberry Pi Pico SDK (must be before project)
+        include(${CMAKE_CURRENT_SOURCE_DIR}/examples-embedded/RPi_Pico/cmake/pico_sdk_import.cmake)
+        project(OpenLibCLI C CXX ASM)
+        add_subdirectory(examples-embedded/RPi_Pico)
+        return()
+    elseif(OPENLIBCLI_STM32_EXAMPLE)
+        cmake_minimum_required(VERSION 3.22)
+        set(OPENLIBCLI_STM32_EXAMPLES serial)
+        if(NOT OPENLIBCLI_STM32_EXAMPLE IN_LIST OPENLIBCLI_STM32_EXAMPLES)
+            message(FATAL_ERROR "OPENLIBCLI_STM32_EXAMPLE is \"${OPENLIBCLI_STM32_EXAMPLE}\": it is "
+                                "one of OpenLibCLI's STM32 examples (${OPENLIBCLI_STM32_EXAMPLES})")
+        endif()
+        if(NOT CMAKE_TOOLCHAIN_FILE)
+            message(FATAL_ERROR "No toolchain file: an STM32 build needs the example's own "
+                                "(cmake/gcc-arm-none-eabi.cmake in its folder), as the preset "
+                                "stm32-${OPENLIBCLI_STM32_EXAMPLE} gives it, in a new build directory")
+        endif()
+        # The example's folder sets its project up as STM32CubeMX makes it: its toolchain file
+        # and its generated cmake/stm32cubemx name the program after CMAKE_PROJECT_NAME, which
+        # the toolchain file reads in this first project() call.
+        set(CMAKE_PROJECT_NAME OpenLibCLI)
+        project(${CMAKE_PROJECT_NAME} C CXX ASM)
+        add_subdirectory(examples-embedded/STM32/${OPENLIBCLI_STM32_EXAMPLE})
+        return()
+    endif()
+endif()
+
 project(OpenLibCLI C)
 
 set(CMAKE_C_STANDARD 99)

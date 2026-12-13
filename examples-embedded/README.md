@@ -10,6 +10,7 @@ The Telnet demos keep their WiFi connection with [wifi_conn_mgr](https://github.
 
 - [Examples](#examples)
 - [Demos](#demos)
+- [Building from OpenLibCLI's folder](#building-from-openlibclis-folder)
 - [License](#license)
 
 ## Examples
@@ -60,9 +61,31 @@ Native Pico SDK projects (CMake, or VS Code with the Raspberry Pi Pico extension
 - **`serial/`** — CLI over USB CDC (`stdio`) on the Pico, Pico W, Pico 2 and Pico 2 W.
 - **`telnet/`** — CLI over WiFi Telnet (port 2323) with the lwIP raw TCP API, one client at a time, on the Pico W and Pico 2 W. The network is set in `wifi_credentials.h`, a copy of `wifi_credentials.example.h` that git ignores. The WiFi connection is kept by [`libs/wifi_conn_mgr`](libs/wifi_conn_mgr): retries back off from 1 s to 30 s with jitter, and repeated failures restart the radio (which ends an open Telnet session). `show wifi` shows the state, the last failure with a hint, and the counters.
 
-Both build to `OpenLibCLI.uf2`, flashed with BOOTSEL or `picotool load`. See each project's README for the board selection and build steps.
+They build to `openlibcli_serial.uf2` and `openlibcli_telnet.uf2`, flashed with BOOTSEL or `picotool load`. See each project's README for the board selection and build steps.
 
 The Telnet demos (ESP32, Pico W, Arduino) share the Telnet protocol with the desktop example: it is [OpenTelnet](https://github.com/thesourcebuild/OpenTelnet) (the repository's `libs/opentelnet`, a git submodule), whose ports for each board do the network side, and `libs/cli_transport_telnet` makes its connection the session's transport. They negotiate echo, suppress-go-ahead and the window size (NAWS, passed to the line editor), and drop a client that vanished without closing (TCP keepalive; on Arduino where the board's core offers it: Pico W, ESP32) so the next one can connect. In every demo, `exit` / `quit`, and 60 s of inactivity once something was typed, start the session again at the banner and login on the same line.
+
+## Building from OpenLibCLI's folder
+
+Each ESP32, Pico and STM32 project builds in its own folder, as its README says. OpenLibCLI's folder builds them too, with the presets in [`CMakePresets.json`](../CMakePresets.json), each into `build/<preset>`:
+
+| Preset | Builds |
+| --- | --- |
+| `esp32-serial`, `esp32-telnet` | that ESP32 example (an ESP-IDF build is one program) |
+| `pico`, `pico2` | the Pico serial example, for the Pico or the Pico 2 |
+| `pico-w`, `pico2-w` | the Pico serial and Telnet examples, for the Pico W or the Pico 2 W |
+| `stm32-serial` | the STM32 example (Debug) |
+| `desktop` | the library, the tests and the desktop examples |
+
+- **ESP32**, in ESP-IDF 6's environment (target `esp32` unless `idf.py set-target` sets another): `idf.py --preset esp32-serial build flash monitor` (or `esp32-telnet`). Each preset has its `sdkconfig` in its build folder; the example's `sdkconfig.defaults` and `dependencies.lock` are the ones in its folder. With ESP-IDF 5, build in the example's folder.
+- **Pico**: `cmake --preset pico-w && cmake --build --preset pico-w`, with the Pico SDK of `PICO_SDK_PATH` (its toolchain: `PICO_TOOLCHAIN_PATH`, or `arm-none-eabi-gcc` on the PATH), or else the SDK and toolchain the Raspberry Pi Pico VS Code extension installs. The programs are `build/<preset>/examples-embedded/RPi_Pico/<example>/openlibcli_<example>.uf2`. Building `openlibcli_<example>_load` (`cmake --build --preset pico-w --target openlibcli_telnet_load`) loads one onto the board with picotool and starts it: the board in BOOTSEL mode (hold BOOTSEL while plugging it in), or running one of these examples.
+- **STM32**: `cmake --preset stm32-serial && cmake --build --preset stm32-serial`, with `arm-none-eabi-gcc` on the PATH (STM32CubeCLT's, or another Arm GNU toolchain). The program is `build/stm32-serial/examples-embedded/STM32/serial/OpenLibCLI.elf`.
+
+### In VS Code
+
+- **Desktop, Pico and STM32**, with CMake Tools: open OpenLibCLI's folder and pick the preset. The Pico presets' `openlibcli_<example>_load` targets load the program.
+- **ESP32**, with Espressif's ESP-IDF extension: open OpenLibCLI's folder. The extension lists the presets as its project configurations: *ESP-IDF: Select Project Configuration* picks *ESP32: serial* or *ESP32: Telnet* (the other presets stop the build with a message). Build, Flash, Monitor, Set Espressif Device Target and the SDK Configuration Editor then work on that example. The configuration reaches `idf.py` from ESP-IDF 6.0 on; with ESP-IDF 5, open the example's folder instead.
+- **Pico**, with Raspberry Pi's Pico extension, and **STM32**, with ST's STM32Cube extension: each works on one project per folder, so open the example's folder (`RPi_Pico/serial`, `RPi_Pico/telnet`, `STM32/serial`).
 
 ## Contributions
 

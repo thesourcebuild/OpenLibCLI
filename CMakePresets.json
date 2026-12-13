@@ -1,0 +1,131 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "desktop",
+      "displayName": "Desktop",
+      "description": "The library, the tests and the desktop examples, with the host's compiler",
+      "binaryDir": "build/desktop",
+      "cacheVariables": {
+        "BUILD_TESTING": "ON",
+        "BUILD_EXAMPLE_TELNET": "ON",
+        "BUILD_EXAMPLE_TCP": "ON",
+        "BUILD_EXAMPLE_SERIAL": "ON",
+        "BUILD_EXAMPLE_PIPE": "ON",
+        "BUILD_EXAMPLE_UNIX_SOCKET": "ON"
+      }
+    },
+    {
+      "name": "esp32-serial",
+      "displayName": "ESP32: serial",
+      "description": "examples-embedded/ESP32/serial, in ESP-IDF's environment: idf.py --preset esp32-serial, or the ESP-IDF extension's project configuration",
+      "generator": "Ninja",
+      "binaryDir": "build/esp32-serial",
+      "cacheVariables": {
+        "ESP_PLATFORM": "1",
+        "OPENLIBCLI_ESP32_EXAMPLE": "serial",
+        "SDKCONFIG": "./build/esp32-serial/sdkconfig"
+      },
+      "vendor": {
+        "espressif/vscode-esp-idf": {
+          "settings": [
+            { "type": "compileArgs", "value": ["-DPYTHON_DEPS_CHECKED=1", "--preset", "${presetName}"] }
+          ]
+        }
+      }
+    },
+    {
+      "name": "esp32-telnet",
+      "displayName": "ESP32: Telnet",
+      "description": "examples-embedded/ESP32/telnet, in ESP-IDF's environment: idf.py --preset esp32-telnet, or the ESP-IDF extension's project configuration",
+      "generator": "Ninja",
+      "binaryDir": "build/esp32-telnet",
+      "cacheVariables": {
+        "ESP_PLATFORM": "1",
+        "OPENLIBCLI_ESP32_EXAMPLE": "telnet",
+        "SDKCONFIG": "./build/esp32-telnet/sdkconfig"
+      },
+      "vendor": {
+        "espressif/vscode-esp-idf": {
+          "settings": [
+            { "type": "compileArgs", "value": ["-DPYTHON_DEPS_CHECKED=1", "--preset", "${presetName}"] }
+          ]
+        }
+      }
+    },
+    {
+      "name": "pico",
+      "displayName": "Pico",
+      "description": "The Pico examples for the Pico (serial), with the Pico SDK of PICO_SDK_PATH (its toolchain: PICO_TOOLCHAIN_PATH or the PATH), or else the SDK and toolchain the Raspberry Pi Pico VS Code extension installs",
+      "generator": "Ninja",
+      "binaryDir": "build/pico",
+      "cacheVariables": {
+        "PICO_BOARD": "pico",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "pico-w",
+      "displayName": "Pico W",
+      "description": "The Pico examples for the Pico W (serial and Telnet), with the Pico SDK of PICO_SDK_PATH (its toolchain: PICO_TOOLCHAIN_PATH or the PATH), or else the SDK and toolchain the Raspberry Pi Pico VS Code extension installs",
+      "generator": "Ninja",
+      "binaryDir": "build/pico-w",
+      "cacheVariables": {
+        "PICO_BOARD": "pico_w",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "pico2",
+      "displayName": "Pico 2",
+      "description": "The Pico examples for the Pico 2 (serial), with the Pico SDK of PICO_SDK_PATH (its toolchain: PICO_TOOLCHAIN_PATH or the PATH), or else the SDK and toolchain the Raspberry Pi Pico VS Code extension installs",
+      "generator": "Ninja",
+      "binaryDir": "build/pico2",
+      "cacheVariables": {
+        "PICO_BOARD": "pico2",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "pico2-w",
+      "displayName": "Pico 2 W",
+      "description": "The Pico examples for the Pico 2 W (serial and Telnet), with the Pico SDK of PICO_SDK_PATH (its toolchain: PICO_TOOLCHAIN_PATH or the PATH), or else the SDK and toolchain the Raspberry Pi Pico VS Code extension installs",
+      "generator": "Ninja",
+      "binaryDir": "build/pico2-w",
+      "cacheVariables": {
+        "PICO_BOARD": "pico2_w",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "stm32-serial",
+      "displayName": "STM32: serial",
+      "description": "examples-embedded/STM32/serial (Nucleo-F103RB), with arm-none-eabi-gcc on the PATH (STM32CubeCLT's, or another Arm GNU toolchain)",
+      "generator": "Ninja",
+      "binaryDir": "build/stm32-serial",
+      "toolchainFile": "${sourceDir}/examples-embedded/STM32/serial/cmake/gcc-arm-none-eabi.cmake",
+      "cacheVariables": {
+        "OPENLIBCLI_STM32_EXAMPLE": "serial",
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "desktop", "configurePreset": "desktop", "configuration": "Debug" },
+    { "name": "esp32-serial", "configurePreset": "esp32-serial" },
+    { "name": "esp32-telnet", "configurePreset": "esp32-telnet" },
+    { "name": "pico", "configurePreset": "pico" },
+    { "name": "pico-w", "configurePreset": "pico-w" },
+    { "name": "pico2", "configurePreset": "pico2" },
+    { "name": "pico2-w", "configurePreset": "pico2-w" },
+    { "name": "stm32-serial", "configurePreset": "stm32-serial" }
+  ],
+  "testPresets": [
+    {
+      "name": "desktop",
+      "configurePreset": "desktop",
+      "configuration": "Debug",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

@@ -45,8 +45,10 @@ nmake
 Flash (hold BOOTSEL or use picotool):
 
 ```
-picotool load build\OpenLibCLI.uf2 -fx
+picotool load build\openlibcli_telnet.uf2 -fx
 ```
+
+or, in `build`, `nmake openlibcli_telnet_load`, which does the same. OpenLibCLI's folder builds this example too, with its CMake presets: see [Building from OpenLibCLI's folder](../../README.md#building-from-openlibclis-folder).
 
 Open a serial monitor (115200 baud) to see the assigned IP address, then connect via telnet:
 
@@ -74,10 +76,10 @@ strength, the last failure with a hint (check the password, or the access point)
 counters, disconnects and radio restarts, and the time to the next retry. The password is
 never printed.
 
-Set `CLI_WIFI_DIAG=1` (`target_compile_definitions(OpenLibCLI PRIVATE CLI_WIFI_DIAG=1)`) to
+Set `CLI_WIFI_DIAG=1` (`target_compile_definitions(openlibcli_telnet PRIVATE CLI_WIFI_DIAG=1)`) to
 also log every WiFi event while not joined, and the access point's channel, signal and
 security once joined.
 
 ## Notes
 
-The project uses the lwIP **raw TCP callback API** (not BSD sockets) because the Pico SDK's `pico_lwip_nosys` is compiled with `NO_SYS=1`, which is incompatible with the socket/sequential API. The `tcp_recv` callback only queues the received data; the main loop decodes the telnet IAC sequences (ECHO, SGA, NAWS, LINEMODE) and acknowledges the data as the CLI consumes it. The server serves one client at a time: it keeps listening and refuses a second client while a session runs. `exit` / `quit` and 60 s of inactivity restart the login on the same connection.
+The project uses the lwIP **raw TCP callback API** (not BSD sockets) because the Pico SDK's `pico_lwip_nosys` is compiled with `NO_SYS=1`, which is incompatible with the socket/sequential API. OpenTelnet's Pico W port does the network side: its `tcp_recv` callback only queues the received data, OpenTelnet decodes the Telnet commands as the CLI reads (it negotiates ECHO, SGA and NAWS and refuses the other options, LINEMODE among them), and the receive window reopens as the data is taken. The server serves one client at a time: a client that connects while a session runs waits up to 2 s while the session's client is probed with a Telnet NOP. A client that has dropped the connection answers with a reset, its session ends and the waiting client takes over; otherwise the waiting client is turned away. `exit` / `quit` and 60 s of inactivity restart the login on the same connection.

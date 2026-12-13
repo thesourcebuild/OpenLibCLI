@@ -46,8 +46,10 @@ nmake
 Flash (hold BOOTSEL or use picotool):
 
 ```
-picotool load build\OpenLibCLI.uf2 -fx
+picotool load build\openlibcli_serial.uf2 -fx
 ```
+
+or, in `build`, `nmake openlibcli_serial_load`, which does the same. OpenLibCLI's folder builds this example too, with its CMake presets: see [Building from OpenLibCLI's folder](../../README.md#building-from-openlibclis-folder).
 
 Connect to the USB serial port (115200 baud) and start the CLI.
 

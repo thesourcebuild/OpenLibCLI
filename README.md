@@ -227,7 +227,10 @@ Listens on TCP port **2323** by default, accepts one client at a time, and serve
 See the [`examples-embedded/`](examples-embedded) directory for microcontrollers demos. The
 Telnet demos use the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) library
 and OpenTelnet, both git submodules: clone with `git clone --recurse-submodules`, or run
-`git submodule update --init` in an existing clone.
+`git submodule update --init` in an existing clone. The ESP32, Pico and STM32 projects also
+build from this folder with the presets in [`CMakePresets.json`](CMakePresets.json)
+(`idf.py --preset esp32-telnet build`, `cmake --preset pico-w`, ...), in VS Code too: see
+[Building from OpenLibCLI's folder](examples-embedded/README.md#building-from-openlibclis-folder).
 
 - **STM32-NUCLEO-F103RB** — [`examples-embedded/STM32/serial/`](examples-embedded/STM32/serial/) — STM32CubeIDE\Keil\IAR EW ARM project with USART2 transport
 - **ESP32** — [`examples-embedded/ESP32/`](examples-embedded/ESP32/) — ESP-IDF projects: serial (UART, USB-Serial/JTAG) and Telnet (WiFi)

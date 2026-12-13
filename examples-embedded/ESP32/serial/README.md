@@ -41,6 +41,8 @@ idf.py build
 idf.py -p PORT flash monitor
 ```
 
+OpenLibCLI's folder builds this example too, with its CMake preset (ESP-IDF 6): `idf.py --preset esp32-serial build`, see [Building from OpenLibCLI's folder](../../README.md#building-from-openlibclis-folder).
+
 Connect to the serial console (115200 baud by default) and start the CLI. Press `Ctrl+]` to exit the monitor.
 
 ## Notes

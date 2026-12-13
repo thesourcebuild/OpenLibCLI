@@ -57,6 +57,10 @@ STM32/serial/Release/
 
 # ---- Raspberry Pi Pico (SDK + CMake) ---------------------------------------
 **/RPi_Pico/*/build/
+# The Pico extension's Import Pico Project copies the SDK's pico_sdk_import.cmake
+# into the example's folder; the examples use RPi_Pico/cmake's.
+RPi_Pico/*/pico_sdk_import.cmake
+!RPi_Pico/cmake/pico_sdk_import.cmake
 
 # ---- PlatformIO build (Arduino, ESP32, RPi Pico) ----------------------------
 .pio/

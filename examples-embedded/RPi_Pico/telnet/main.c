@@ -12,6 +12,9 @@
 #endif
 #endif
 #include "wifi_credentials.h"
+#if !defined(CLI_WIFI_SSID) || !defined(CLI_WIFI_PASSWORD)
+#error "wifi_credentials.h must define CLI_WIFI_SSID and CLI_WIFI_PASSWORD, as wifi_credentials.example.h does"
+#endif
 #include "wifi_conn_mgr.h"
 #include "wifi_conn_mgr_pico_w.h"
 
@@ -43,7 +46,7 @@
 /* Set to 1 to log why WiFi join attempts fail: every WiFi event received while not joined,
  * as [ms] ASYNC(flags,EVENT,status,reason,itf), and once joined the access point's channel,
  * signal strength and security. Can also be set from CMake:
- *   target_compile_definitions(OpenLibCLI PRIVATE CLI_WIFI_DIAG=1) */
+ *   target_compile_definitions(openlibcli_telnet PRIVATE CLI_WIFI_DIAG=1) */
 #ifndef CLI_WIFI_DIAG
 #define CLI_WIFI_DIAG 0
 #endif

@@ -12,6 +12,7 @@
 		"cmake.configureOnOpen": true,
 		"cmake.buildDirectory": "${workspaceFolder}/build",
 		"C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
-		"cmake.exportCompileCommandsFile": true
+		"cmake.exportCompileCommandsFile": true,
+		"cmake.copyCompileCommands": "${workspaceFolder}/build/compile_commands.json"
 	},
 }
