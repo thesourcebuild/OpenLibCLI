@@ -68,7 +68,7 @@ def started(session, transport):
 
 def test_constants():
     assert (cli.CLI_OK, cli.CLI_ERR, cli.CLI_ERR_QUIT, cli.CLI_ERR_AUTH) == (0, -1, -2, -4)
-    assert (cli.CLI_CMD_ROOT, cli.CLI_CMD_INVALID) == (-2, -1)
+    assert (cli.CLI_CMD_ROOT, cli.CLI_CMD_INVALID, cli.CLI_CMD_BUILTIN) == (-2, -1, -3)
     assert (cli.PRIV_USER, cli.PRIV_PRIVILEGED) == (0, 10)
     assert (cli.MODE_ANY, cli.MODE_EXEC, cli.MODE_ENABLE, cli.MODE_CONFIG) == (0, 1, 2, 3)
     assert cli.MODE_USER_BASE == 20
@@ -98,6 +98,25 @@ def test_same_name_under_two_parents():
     run(session, transport, b"show interface eth0\r")
     run(session, transport, b"debug interface eth1\r")
     assert calls == [("show", ["interface", "eth0"]), ("debug", ["interface", "eth1"])], calls
+
+
+def test_builtin_runs_in_a_submenu_top_level_command_does_not():
+    session, transport = new_session()
+    ran = []
+    menu = session.cli_add_command(cli.CLI_CMD_ROOT, "menu", lambda s, c, n, a: None,
+                                   cli.PRIV_USER, cli.MODE_ANY, "")
+    session.cli_add_command(menu, "item", lambda s, c, n, a: ran.append(c),
+                            cli.PRIV_USER, cli.MODE_ANY, "")
+    session.cli_add_command(cli.CLI_CMD_BUILTIN, "anywhere", lambda s, c, n, a: ran.append(c),
+                            cli.PRIV_USER, cli.MODE_ANY, "")
+    session.cli_add_command(cli.CLI_CMD_ROOT, "toponly", lambda s, c, n, a: ran.append(c),
+                            cli.PRIV_USER, cli.MODE_ANY, "")
+    started(session, transport)
+
+    run(session, transport, b"menu\r")
+    out = run(session, transport, b"anywhere\r") + run(session, transport, b"toponly\r")
+    assert ran == ["anywhere"], ran
+    assert b"Unknown command: toponly" in out, out
 
 
 def test_handler_output_and_result():

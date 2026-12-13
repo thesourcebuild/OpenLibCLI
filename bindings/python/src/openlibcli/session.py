@@ -55,7 +55,8 @@ CLI_ERR_AMBIG = -5
 CLI_EXEC_REPLAY_INPUT = 1
 
 CLI_CMD_INVALID = -1
-CLI_CMD_ROOT = -2
+CLI_CMD_ROOT = -2  # parent of a top-level command: the top level only
+CLI_CMD_BUILTIN = -3  # parent of a built-in: every level
 CLI_CMD_FLAG_HIDDEN = 0x01
 CLI_CMD_FLAG_IN_USE = 0x02
 

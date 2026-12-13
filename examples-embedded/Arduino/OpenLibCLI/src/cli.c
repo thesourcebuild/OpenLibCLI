@@ -405,6 +405,7 @@ static uint8_t cli_nav_floors_active(const cli_struct_t *cli);
 static void cli_nav_reset(cli_struct_t *cli, cli_mode_t mode);
 static void cli_nav_relocate(cli_struct_t *cli, cli_cmd_handle_t removed,
                              cli_cmd_handle_t replacement);
+static void cli_nav_leave(cli_struct_t *cli, cli_cmd_handle_t removed);
 static bool cli_is_within(const cli_struct_t *cli, cli_cmd_handle_t node,
                           cli_cmd_handle_t ancestor);
 #if CLI_ENABLE_MODE_NAMES
@@ -435,9 +436,9 @@ static cli_tokenize_status_enum_t cli_tokenize(char *buf, const char *argv[], cl
 /* Command Tree Traversal ----------------------------------------------------------------*/
 
 /** @brief Callback invoked by @c cli_foreach_match for each match; @p text is the matched
- *         keyword (name or alias), @p label the one a list names the command by: its name, or
- *         an alias that reaches it where the name selects a submenu command. Returns @c false
- *         to stop the iteration. */
+ *         keyword (name or alias), @p label the one a list names the command by: its name, or,
+ *         for a built-in whose name a submenu command takes, an alias that still reaches it.
+ *         Returns @c false to stop the iteration. */
 typedef bool (*cli_match_cb_t)(cli_struct_t *cli, cli_cmd_handle_t h, const char *text,
                                const char *label, cli_match_ctx_struct_t *ctx);
 
@@ -452,6 +453,7 @@ static const char *cli_cmd_prefix_text(const cli_cmd_struct_t *cmd, const char *
 static bool cli_cmd_exact(const cli_cmd_struct_t *cmd, const char *word);
 static bool cli_name_taken(const cli_struct_t *cli, cli_cmd_handle_t parent, cli_mode_t mode,
                            const char *name, cli_cmd_handle_t ignore);
+static bool cli_same_namespace(cli_cmd_handle_t a, cli_cmd_handle_t b);
 static cli_cmd_handle_t cli_add_command_impl(cli_struct_t *cli, cli_cmd_handle_t parent,
                                              const char *name, bool name_progmem,
                                              cli_cmd_handler_fn callback, cli_priv_t privilege,
@@ -460,18 +462,26 @@ static bool cli_cmd_runnable(const cli_cmd_struct_t *cmd);
 static int8_t cli_cmd_run(cli_struct_t *cli, const cli_cmd_struct_t *cmd, const char *name,
                           cli_argc_t argc, const char *argv[]);
 static void cli_foreach_match(cli_struct_t *cli, const char *prefix, cli_cmd_handle_t parent,
-                              bool with_root, cli_match_cb_t cb, cli_match_ctx_struct_t *ctx);
+                              bool first_word, cli_match_cb_t cb, cli_match_ctx_struct_t *ctx);
 static int8_t cli_resolve_one(cli_struct_t *cli, const char *word, cli_cmd_handle_t parent,
-                              cli_cmd_handle_t shadow, cli_cmd_handle_t *out);
-static bool cli_has_any_match(const cli_struct_t *cli, const char *word, cli_cmd_handle_t parent);
+                              cli_cmd_handle_t *out);
+static int8_t cli_match_result(cli_cmd_handle_t exact, cli_len_t count, cli_cmd_handle_t first,
+                               cli_cmd_handle_t *out);
 static bool cli_cmd_has_children(const cli_struct_t *cli, cli_cmd_handle_t parent);
 #if CLI_ENABLE_ALIASES
 static bool cli_cmd_has_registered_children(const cli_struct_t *cli, cli_cmd_handle_t parent);
 #endif
 static int8_t cli_resolve_first(cli_struct_t *cli, const char *word, cli_cmd_handle_t *out);
-static bool cli_keyword_shadowed(cli_struct_t *cli, const char *keyword, cli_cmd_handle_t shadow);
-static const char *cli_cmd_unshadowed_alias(cli_struct_t *cli, const cli_cmd_struct_t *cmd,
-                                            const char *word, cli_cmd_handle_t shadow);
+static bool cli_builtins_listed(cli_cmd_handle_t level);
+static bool cli_builtin_offered(const cli_struct_t *cli, cli_cmd_handle_t h);
+static bool cli_level_has_keyword(const cli_struct_t *cli, cli_cmd_handle_t level,
+                                  const char *keyword);
+static const char *cli_builtin_keyword(const cli_struct_t *cli, const cli_cmd_struct_t *cmd,
+                                       const char *word, cli_cmd_handle_t level,
+                                       const char **label);
+static const char *cli_cmd_free_alias(const cli_struct_t *cli, const cli_cmd_struct_t *cmd,
+                                      const char *word, cli_cmd_handle_t level);
+static bool cli_cmd_attached(const cli_struct_t *cli, cli_cmd_handle_t h);
 static int8_t cli_walk_words(cli_struct_t *cli, const char *argv[], int count,
                              cli_cmd_handle_t *parent, bool *args);
 static cli_cmd_handle_t cli_context_current(const cli_struct_t *cli);
@@ -574,9 +584,10 @@ OPENLIBCLI_API int8_t cli_add_builtin_cmds(cli_struct_t *cli) {
   bool ok = (cli != NULL);
 
   /* Every registration is attempted; any failure (pool full, a name that does not fit in
-   * CLI_MAX_NAME_LEN) is reported, so a missing built-in does not go unnoticed. */
-  ok = (cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("exit"), cli_cmd_builtin_exit, CLI_PRIV_USER,
-                        CLI_MODE_ANY, CLI_STR("Exit session")) != CLI_CMD_INVALID) &&
+   * CLI_MAX_NAME_LEN) is reported, so a missing built-in does not go unnoticed.
+   * quit, enable, disable and configure are top-level only, as on Cisco IOS. */
+  ok = (cli_add_command(cli, CLI_CMD_BUILTIN, CLI_STR("exit"), cli_cmd_builtin_exit,
+                        CLI_PRIV_USER, CLI_MODE_ANY, CLI_STR("Exit session")) != CLI_CMD_INVALID) &&
        ok;
 
   ok = (cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("quit"), cli_cmd_builtin_quit, CLI_PRIV_USER,
@@ -592,8 +603,9 @@ OPENLIBCLI_API int8_t cli_add_builtin_cmds(cli_struct_t *cli) {
                         CLI_STR("Leave Privileged mode")) != CLI_CMD_INVALID) &&
        ok;
 
-  ok = (cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("end"), cli_cmd_builtin_end, CLI_PRIV_PRIVILEGED,
-                        CLI_MODE_CONFIG, CLI_STR("Return to exec")) != CLI_CMD_INVALID) &&
+  ok = (cli_add_command(cli, CLI_CMD_BUILTIN, CLI_STR("end"), cli_cmd_builtin_end,
+                        CLI_PRIV_PRIVILEGED, CLI_MODE_CONFIG,
+                        CLI_STR("Return to exec")) != CLI_CMD_INVALID) &&
        ok;
 
   ok = (cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("configure"), cli_cmd_builtin_configure,
@@ -601,19 +613,20 @@ OPENLIBCLI_API int8_t cli_add_builtin_cmds(cli_struct_t *cli) {
                         CLI_STR("Config mode")) != CLI_CMD_INVALID) &&
        ok;
 
-  ok = (cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("help"), cli_cmd_builtin_help, CLI_PRIV_USER,
-                        CLI_MODE_ANY, CLI_STR("Show commands")) != CLI_CMD_INVALID) &&
+  ok = (cli_add_command(cli, CLI_CMD_BUILTIN, CLI_STR("help"), cli_cmd_builtin_help,
+                        CLI_PRIV_USER, CLI_MODE_ANY,
+                        CLI_STR("Show commands")) != CLI_CMD_INVALID) &&
        ok;
 
 #if CLI_ENABLE_HISTORY
-  ok = (cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("history"), cli_cmd_builtin_history,
+  ok = (cli_add_command(cli, CLI_CMD_BUILTIN, CLI_STR("history"), cli_cmd_builtin_history,
                         CLI_PRIV_USER, CLI_MODE_ANY,
                         CLI_STR("Command history")) != CLI_CMD_INVALID) &&
        ok;
 #endif
 
   if (cli != NULL && cli->ansi_supported) {
-    h_clear = cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("clear"), cli_cmd_builtin_clear_screen,
+    h_clear = cli_add_command(cli, CLI_CMD_BUILTIN, CLI_STR("clear"), cli_cmd_builtin_clear_screen,
                               CLI_PRIV_USER, CLI_MODE_ANY, CLI_STR("Clear screen"));
     ok = (h_clear != CLI_CMD_INVALID) && ok;
 #if CLI_ENABLE_ALIASES
@@ -621,7 +634,7 @@ OPENLIBCLI_API int8_t cli_add_builtin_cmds(cli_struct_t *cli) {
 #endif
   }
 
-  h_usage = cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("usage"), cli_cmd_builtin_usage,
+  h_usage = cli_add_command(cli, CLI_CMD_BUILTIN, CLI_STR("usage"), cli_cmd_builtin_usage,
                             CLI_PRIV_USER, CLI_MODE_ANY, CLI_STR("Usage information"));
   ok = (h_usage != CLI_CMD_INVALID) && ok;
 
@@ -885,9 +898,7 @@ OPENLIBCLI_API int8_t cli_cmd_builtin_help(cli_struct_t *cli, const char *cmd, c
 
   if (cli != NULL) {
     cli_cmd_handle_t parent = cli_menu_context_parent(cli);
-    /* Without arguments inside a submenu, the root commands that still run there are listed
-     * after the submenu's own commands. */
-    bool with_root = (argc <= 1 && parent != CLI_CMD_ROOT);
+    bool first_word = (argc <= 1); /* lists this level's commands */
 
     rc = CLI_OK;
     if (argc > 1) {
@@ -898,7 +909,7 @@ OPENLIBCLI_API int8_t cli_cmd_builtin_help(cli_struct_t *cli, const char *cmd, c
         if (i == 1) {
           r = cli_resolve_first(cli, argv[1], &h); /* same lookup as execution */
         } else {
-          r = cli_resolve_one(cli, argv[i], parent, CLI_CMD_INVALID, &h);
+          r = cli_resolve_one(cli, argv[i], parent, &h);
         }
         if (r == CLI_OK) {
           parent = h;
@@ -914,7 +925,7 @@ OPENLIBCLI_API int8_t cli_cmd_builtin_help(cli_struct_t *cli, const char *cmd, c
 
     if (rc == CLI_OK) {
       cli_match_ctx_struct_t match = {.help = {False, True}};
-      cli_foreach_match(cli, "", parent, with_root, cli_print_help_cb, &match);
+      cli_foreach_match(cli, "", parent, first_word, cli_print_help_cb, &match);
       if (argc > 1) {
         cli_help_complete_line(cli, parent, match.help.any, True);
       } else if (!match.help.any) {
@@ -971,13 +982,23 @@ OPENLIBCLI_API int8_t cli_cmd_builtin_usage(cli_struct_t *cli, const char *cmd, 
 OPENLIBCLI_API int8_t cli_cmd_builtin_usage_commands(cli_struct_t *cli, const char *cmd,
                                                      cli_argc_t argc, const char *argv[]) {
   int8_t rc = CLI_ERR; /* no session to act on */
-  cli_cmd_handle_t h_clear;
+  cli_cmd_handle_t h_clear = CLI_CMD_INVALID;
+  cli_cmd_handle_t h_cls = CLI_CMD_INVALID;
 
   (void)cmd;
   (void)argc;
   (void)argv;
 
   if (cli != NULL) {
+    /* Advertise only the keywords that reach the built-in 'clear' here. */
+    bool by_clear = (cli_resolve_first(cli, "clear", &h_clear) == CLI_OK &&
+                     cli->cmd_pool[h_clear].parent == CLI_CMD_BUILTIN &&
+                     cli_case_equal(cli->cmd_pool[h_clear].name, "clear"));
+    bool by_cls = (cli_resolve_first(cli, "cls", &h_cls) == CLI_OK &&
+                   cli->cmd_pool[h_cls].parent == CLI_CMD_BUILTIN &&
+                   cli_case_equal(cli->cmd_pool[h_cls].name, "clear") &&
+                   cli_cmd_exact(&cli->cmd_pool[h_cls], "cls"));
+
     CLI_PRINTLN_STR(cli, "Common usage:");
     CLI_PRINTLN_STR(cli, "  ?                 List commands available here");
     CLI_PRINTLN_STR(cli, "  <cmd> ?           List what can follow <cmd>");
@@ -986,19 +1007,14 @@ OPENLIBCLI_API int8_t cli_cmd_builtin_usage_commands(cli_struct_t *cli, const ch
 #if CLI_ENABLE_HISTORY
     CLI_PRINTLN_STR(cli, "  history           Command history");
 #endif
-    /* Only advertise 'clear' where typing it clears the screen: the command is registered (it
-     * needs an ANSI terminal) and no command of the current submenu takes the keyword. */
-    if (cli_resolve_first(cli, "clear", &h_clear) == CLI_OK &&
-        cli->cmd_pool[h_clear].parent == CLI_CMD_ROOT &&
-        cli_cmd_exact(&cli->cmd_pool[h_clear], "clear")) {
-      cli_cmd_handle_t h_cls;
-
-      if (cli_resolve_first(cli, "cls", &h_cls) == CLI_OK && h_cls == h_clear &&
-          cli_cmd_exact(&cli->cmd_pool[h_clear], "cls")) {
-        CLI_PRINTLN_STR(cli, "  clear / cls       Clear screen");
-      } else {
-        CLI_PRINTLN_STR(cli, "  clear             Clear screen");
-      }
+    if (by_clear && by_cls) {
+      CLI_PRINTLN_STR(cli, "  clear / cls       Clear screen");
+    } else if (by_clear) {
+      CLI_PRINTLN_STR(cli, "  clear             Clear screen");
+    } else if (by_cls) {
+      CLI_PRINTLN_STR(cli, "  cls               Clear screen");
+    } else {
+      /* The screen cannot be cleared by a keyword here. */
     }
     CLI_PRINTLN_STR(cli, "  usage keys        Key shortcuts");
     rc = CLI_OK;
@@ -1983,9 +1999,12 @@ OPENLIBCLI_API int8_t cli_remove_command(cli_struct_t *cli, cli_cmd_handle_t han
   if (cli_handle_valid(cli, handle)) {
     cli_cmd_handle_t parent = cli->cmd_pool[handle].parent;
 
-    /* Move any navigation level at or below the removed node up to its parent. This needs
-     * the parent links intact, so it runs before the children are detached. */
-    cli_nav_relocate(cli, handle, cli_handle_valid(cli, parent) ? parent : CLI_CMD_ROOT);
+    /* Leave the removed node before its children are detached (both follow parent links). */
+    if (parent == CLI_CMD_BUILTIN) {
+      cli_nav_leave(cli, handle);
+    } else {
+      cli_nav_relocate(cli, handle, cli_handle_valid(cli, parent) ? parent : CLI_CMD_ROOT);
+    }
 
     /* Detach children so a command later registered in this slot does not adopt them. */
     for (cli_poolsize_t i = 0; i < cli->cmd_pool_size; i++) {
@@ -4408,41 +4427,39 @@ static bool cli_print_help_cb(cli_struct_t *cli, cli_cmd_handle_t h, const char 
  * Scans the command pool and invokes @p cb for each match. When @p word is
  * empty every visible child of @p parent is reported.
  *
- * With @p with_root (first word inside a submenu), root commands follow the
- * submenu's own matches: execution falls back to the root for a first word that
- * matches nothing in the submenu, so a root command is reported when its keyword
- * is not taken over by a submenu command.
+ * With @p first_word, the built-ins listed at the level follow (in a submenu) or join (at the
+ * top level, in registration order) the level's commands.
  *
- * @param[in] cli        Active CLI session.
- * @param[in] word       Prefix to match, or empty string for all.
- * @param[in] parent     Root of the sub-tree to search.
- * @param[in] with_root  Also report reachable root commands (see above).
- * @param[in] cb         Callback for each match.
- * @param[in] ctx        Passed through to @p cb.
+ * @param[in] cli         Active CLI session.
+ * @param[in] word        Prefix to match, or empty string for all.
+ * @param[in] parent      The level, or the command whose subcommands are listed.
+ * @param[in] first_word  @p word is the first word of the line; @p parent is the level.
+ * @param[in] cb          Callback for each match.
+ * @param[in] ctx         Passed through to @p cb.
  */
 static void cli_foreach_match(cli_struct_t *cli, const char *word, cli_cmd_handle_t parent,
-                              bool with_root, cli_match_cb_t cb, cli_match_ctx_struct_t *ctx) {
+                              bool first_word, cli_match_cb_t cb, cli_match_ctx_struct_t *ctx) {
   bool keep_going = True;
-  int passes = (with_root && parent != CLI_CMD_ROOT) ? 2 : 1;
+  bool builtins = first_word && cli_builtins_listed(parent);
+  int passes = (builtins && parent != CLI_CMD_ROOT) ? 2 : 1;
 
   for (int pass = 0; pass < passes && keep_going; pass++) {
-    cli_cmd_handle_t level = (pass == 0) ? parent : CLI_CMD_ROOT;
+    bool own_pass = (pass == 0);
+    bool builtin_pass = builtins && (pass == passes - 1);
 
     for (cli_poolsize_t i = 0; i < cli->cmd_pool_size && keep_going; i++) {
       const cli_cmd_struct_t *cmd = &cli->cmd_pool[i];
       const char *text = NULL;
       const char *label = cmd->name;
 
-      if (cli_cmd_selectable(cli, cmd, level) && !CLI_CMD_IS_HIDDEN(cmd)) {
+      if (CLI_CMD_IS_HIDDEN(cmd)) {
+        /* Never listed: a hidden command runs only by its full keyword. */
+      } else if (own_pass && cli_cmd_selectable(cli, cmd, parent)) {
         text = cli_cmd_prefix_text(cmd, word);
-      }
-      if (text != NULL && pass == 1 && cli_keyword_shadowed(cli, text, parent)) {
-        /* Typing it would select a submenu command instead: the command is offered by an
-         * alias that still reaches it, if it has one. */
-        text = cli_cmd_unshadowed_alias(cli, cmd, word, parent);
-      }
-      if (text != NULL && pass == 1 && cli_keyword_shadowed(cli, cmd->name, parent)) {
-        label = text; /* its name selects a submenu command here */
+      } else if (builtin_pass && cli_builtin_offered(cli, i)) {
+        text = cli_builtin_keyword(cli, cmd, word, parent, &label);
+      } else {
+        /* Not listed here in this pass. */
       }
       if (text != NULL) {
         keep_going = cb(cli, i, text, label, ctx);
@@ -4654,7 +4671,7 @@ static bool cli_name_taken(const cli_struct_t *cli, cli_cmd_handle_t parent, cli
 
   for (cli_poolsize_t i = 0; i < cli->cmd_pool_size && !taken; i++) {
     const cli_cmd_struct_t *cmd = &cli->cmd_pool[i];
-    if (i != ignore && CLI_CMD_IS_IN_USE(cmd) && cmd->parent == parent &&
+    if (i != ignore && CLI_CMD_IS_IN_USE(cmd) && cli_same_namespace(cmd->parent, parent) &&
         (cmd->mode == mode || cmd->mode == CLI_MODE_ANY || mode == CLI_MODE_ANY)) {
       taken = cli_cmd_exact(cmd, name);
     }
@@ -4664,11 +4681,22 @@ static bool cli_name_taken(const cli_struct_t *cli, cli_cmd_handle_t parent, cli
 }
 
 /**
+ * @brief Test whether children of @p a and @p b share keywords: same parent, or the top level
+ *        and the built-ins (listed together at the top level).
+ */
+static bool cli_same_namespace(cli_cmd_handle_t a, cli_cmd_handle_t b) {
+  bool a_top = (a == CLI_CMD_ROOT || a == CLI_CMD_BUILTIN);
+  bool b_top = (b == CLI_CMD_ROOT || b == CLI_CMD_BUILTIN);
+
+  return (a == b) || (a_top && b_top);
+}
+
+/**
  * @brief Register a command node (shared by @c cli_add_command and
  *        @c cli_add_command_duplicate).
  *
  * @param[in] cli            Active CLI session.
- * @param[in] parent         Parent handle or @c CLI_CMD_ROOT.
+ * @param[in] parent         Parent handle, @c CLI_CMD_ROOT or @c CLI_CMD_BUILTIN.
  * @param[in] name           Keyword.
  * @param[in] name_progmem   @p name is in program memory (AVR).
  * @param[in] callback       Handler, or @c NULL for a container node.
@@ -4687,8 +4715,10 @@ static cli_cmd_handle_t cli_add_command_impl(cli_struct_t *cli, cli_cmd_handle_t
 
   if (cli == NULL || cli->cmd_pool == NULL || name == NULL) {
     /* Invalid arguments. */
-  } else if (parent != CLI_CMD_ROOT && !cli_handle_valid(cli, parent)) {
-    /* Parent must be the root or a live node (e.g. not the result of a failed add). */
+  } else if (parent != CLI_CMD_ROOT && parent != CLI_CMD_BUILTIN &&
+             !cli_handle_valid(cli, parent)) {
+    /* Parent must be the top level, the built-ins or a live node (e.g. not the result of a
+     * failed add). */
   } else if (cli_text_len(name, name_progmem) >= (size_t)CLI_MAX_NAME_LEN) {
     /* A truncated keyword would silently register a different command name. */
   } else if (cli->cmd_pool_count >= cli->cmd_pool_size) {
@@ -4734,24 +4764,34 @@ static cli_cmd_handle_t cli_add_command_impl(cli_struct_t *cli, cli_cmd_handle_t
 }
 
 /**
- * @brief Return the first alias of the root command @p cmd that starts with @p word and is
- *        not taken over by the submenu @p shadow (@c cli_keyword_shadowed()).
- *
- * @param[in] cli     Active CLI session.
- * @param[in] cmd     Root command node.
- * @param[in] word    Typed (possibly partial or empty) word.
- * @param[in] shadow  The submenu.
- *
- * @return The alias, or @c NULL when none reaches the command (always without aliases).
+ * @brief Test whether a usable command of @p level (hidden ones included) has exactly
+ *        @p keyword as its name or an alias, taking it from the built-ins there.
  */
-static const char *cli_cmd_unshadowed_alias(cli_struct_t *cli, const cli_cmd_struct_t *cmd,
-                                            const char *word, cli_cmd_handle_t shadow) {
+static bool cli_level_has_keyword(const cli_struct_t *cli, cli_cmd_handle_t level,
+                                  const char *keyword) {
+  bool found = False;
+
+  for (cli_poolsize_t i = 0; i < cli->cmd_pool_size && !found; i++) {
+    const cli_cmd_struct_t *cmd = &cli->cmd_pool[i];
+
+    found = cli_cmd_selectable(cli, cmd, level) && cli_cmd_exact(cmd, keyword);
+  }
+
+  return found;
+}
+
+/**
+ * @brief Return the first alias of the built-in @p cmd that starts with @p word and that
+ *        @p level doesn't take, or @c NULL.
+ */
+static const char *cli_cmd_free_alias(const cli_struct_t *cli, const cli_cmd_struct_t *cmd,
+                                      const char *word, cli_cmd_handle_t level) {
   const char *text = NULL;
 
 #if CLI_ENABLE_ALIASES
   for (cli_len_t a = 0; a < cmd->num_aliases && text == NULL; a++) {
     if (cli_case_prefix_match(cmd->aliases[a], word) &&
-        !cli_keyword_shadowed(cli, cmd->aliases[a], shadow)) {
+        !cli_level_has_keyword(cli, level, cmd->aliases[a])) {
       text = cmd->aliases[a];
     }
   }
@@ -4759,76 +4799,43 @@ static const char *cli_cmd_unshadowed_alias(cli_struct_t *cli, const cli_cmd_str
   (void)cli;
   (void)cmd;
   (void)word;
-  (void)shadow;
+  (void)level;
 #endif
 
   return text;
 }
 
 /**
- * @brief Test whether the submenu @p shadow takes over the root keyword @p keyword.
+ * @brief Return the keyword of the built-in @p cmd that @p word reaches at @p level (one the
+ *        level doesn't take), or @c NULL.
  *
- * Inside a submenu, typing a keyword that matches one of the submenu's commands
- * (hidden ones included) selects that command: a root command with that keyword
- * cannot be reached there, neither by its keyword nor by an abbreviation of it.
- *
- * @param[in] cli      Active CLI session.
- * @param[in] keyword  Name or alias of a root command.
- * @param[in] shadow   The submenu, or @c CLI_CMD_INVALID for none.
- *
- * @return @c true when @p keyword selects a command of @p shadow.
+ * @param[out] label  The keyword a list names it by: its name, or that alias when the level
+ *                    takes the name.
  */
-static bool cli_keyword_shadowed(cli_struct_t *cli, const char *keyword, cli_cmd_handle_t shadow) {
-  return (shadow != CLI_CMD_INVALID) && cli_has_any_match(cli, keyword, shadow);
+static const char *cli_builtin_keyword(const cli_struct_t *cli, const cli_cmd_struct_t *cmd,
+                                       const char *word, cli_cmd_handle_t level,
+                                       const char **label) {
+  const char *text = cli_cmd_prefix_text(cmd, word);
+
+  if (text != NULL && cli_level_has_keyword(cli, level, text)) {
+    text = cli_cmd_free_alias(cli, cmd, word, level);
+  }
+  *label = cmd->name;
+  if (text != NULL && cli_level_has_keyword(cli, level, cmd->name)) {
+    *label = text;
+  }
+
+  return text;
 }
 
 /**
- * @brief Resolve @p word under @p parent to a single command handle.
- *
- * @param[in]  cli     Active CLI session.
- * @param[in]  word    Exact or prefix name / alias to resolve.
- * @param[in]  parent  Root of the sub-tree to search.
- * @param[in]  shadow  Submenu whose keywords hide @p parent's commands
- *                     (@c cli_keyword_shadowed()), or @c CLI_CMD_INVALID.
- * @param[out] out     Receives the matched handle on @c CLI_OK.
- *
- * @retval CLI_OK        Unique or exact match found — stored in @p *out.
- * @retval CLI_ERR       No match.
- * @retval CLI_ERR_AMBIG Multiple prefix matches with no exact match.
+ * @brief Lookup result: the exact match, else the only abbreviation; @c CLI_ERR for none,
+ *        @c CLI_ERR_AMBIG for several.
  */
-static int8_t cli_resolve_one(cli_struct_t *cli, const char *word, cli_cmd_handle_t parent,
-                              cli_cmd_handle_t shadow, cli_cmd_handle_t *out) {
-  cli_cmd_handle_t first = CLI_CMD_INVALID;
-  cli_cmd_handle_t exact = CLI_CMD_INVALID;
-  cli_len_t count = 0;
-  /* An empty word (a quoted "") names no command: as a prefix it would match them all. */
-  cli_poolsize_t scan = (word[0] != '\0') ? cli->cmd_pool_size : 0;
-
-  for (cli_poolsize_t i = 0; i < scan; i++) {
-    const cli_cmd_struct_t *cmd = &cli->cmd_pool[i];
-    if (!cli_cmd_selectable(cli, cmd, parent)) {
-      continue;
-    }
-
-    /* An exact (case-insensitive) name always wins; hidden commands match only exactly. */
-    if (cli_cmd_exact(cmd, word)) {
-      if (exact == CLI_CMD_INVALID && !cli_keyword_shadowed(cli, word, shadow)) {
-        exact = i;
-      }
-    } else if (!CLI_CMD_IS_HIDDEN(cmd)) {
-      const char *text = cli_cmd_prefix_text(cmd, word);
-      if (text != NULL && !cli_keyword_shadowed(cli, text, shadow)) {
-        count++;
-        if (count == 1) {
-          first = i;
-        }
-      }
-    } else {
-      /* Not a match. */
-    }
-  }
-
+static int8_t cli_match_result(cli_cmd_handle_t exact, cli_len_t count, cli_cmd_handle_t first,
+                               cli_cmd_handle_t *out) {
   int8_t rc;
+
   if (exact != CLI_CMD_INVALID) {
     *out = exact;
     rc = CLI_OK;
@@ -4840,37 +4847,44 @@ static int8_t cli_resolve_one(cli_struct_t *cli, const char *word, cli_cmd_handl
   } else {
     rc = CLI_ERR_AMBIG;
   }
+
   return rc;
 }
 
 /**
- * @brief Test whether any command under @p parent matches @p word.
+ * @brief Resolve @p word among the subcommands of @p parent (words after the first).
  *
- * The matches are those @c cli_resolve_one() counts without a submenu: the name or an alias
- * equal to @p word, or, for a command that is not hidden, starting with it. A word that
- * several commands match counts too: the error is reported against this level.
- *
- * @param[in] cli     Active CLI session.
- * @param[in] word    Prefix to test.
- * @param[in] parent  Root of the sub-tree to search.
- *
- * @return @c true when at least one match exists, otherwise @c false.
+ * @return @c CLI_OK (stored in @p *out), @c CLI_ERR or @c CLI_ERR_AMBIG.
  */
-static bool cli_has_any_match(const cli_struct_t *cli, const char *word, cli_cmd_handle_t parent) {
-  bool found = False;
+static int8_t cli_resolve_one(cli_struct_t *cli, const char *word, cli_cmd_handle_t parent,
+                              cli_cmd_handle_t *out) {
+  cli_cmd_handle_t first = CLI_CMD_INVALID;
+  cli_cmd_handle_t exact = CLI_CMD_INVALID;
+  cli_len_t count = 0;
   /* An empty word (a quoted "") names no command: as a prefix it would match them all. */
   cli_poolsize_t scan = (word[0] != '\0') ? cli->cmd_pool_size : 0;
 
-  for (cli_poolsize_t i = 0; i < scan && !found; i++) {
+  for (cli_poolsize_t i = 0; i < scan; i++) {
     const cli_cmd_struct_t *cmd = &cli->cmd_pool[i];
 
-    if (cli_cmd_selectable(cli, cmd, parent)) {
-      found = cli_cmd_exact(cmd, word) ||
-              (!CLI_CMD_IS_HIDDEN(cmd) && cli_cmd_prefix_text(cmd, word) != NULL);
+    if (!cli_cmd_selectable(cli, cmd, parent)) {
+      /* Not a subcommand the session can use. */
+    } else if (cli_cmd_exact(cmd, word)) {
+      /* An exact (case-insensitive) name always wins; hidden commands match only exactly. */
+      if (exact == CLI_CMD_INVALID) {
+        exact = i;
+      }
+    } else if (!CLI_CMD_IS_HIDDEN(cmd) && cli_cmd_prefix_text(cmd, word) != NULL) {
+      count++;
+      if (count == 1) {
+        first = i;
+      }
+    } else {
+      /* Not a match. */
     }
   }
 
-  return found;
+  return cli_match_result(exact, count, first, out);
 }
 
 /**
@@ -4916,33 +4930,90 @@ static bool cli_cmd_has_registered_children(const cli_struct_t *cli, cli_cmd_han
 #endif
 
 /**
- * @brief Resolve the first word of a line (shared by execution, @c help and the walk
- *        behind Tab completion and inline @c ? help).
+ * @brief Resolve the first word of a line among the current level's commands and the
+ *        built-ins offered there (execution, @c help, Tab and @c ?).
  *
- * Inside a submenu the submenu's own commands come first; a word that matches
- * none of them is looked up among the root commands, which stay usable in every
- * submenu, except those whose keyword the submenu takes over
- * (@c cli_keyword_shadowed()): they are out of reach there, as in the lists
- * @c cli_foreach_match() offers. Unknown words are reported against the submenu.
+ * An exact keyword wins (the level's, then a built-in's); otherwise one abbreviation of what
+ * @c cli_foreach_match() lists here.
  *
- * @param[in]  cli   Active CLI session.
- * @param[in]  word  First word of the line.
- * @param[out] out   Receives the matched handle on @c CLI_OK.
- *
- * @return @c CLI_OK, @c CLI_ERR (no match) or @c CLI_ERR_AMBIG.
+ * @return @c CLI_OK (stored in @p *out), @c CLI_ERR or @c CLI_ERR_AMBIG.
  */
 static int8_t cli_resolve_first(cli_struct_t *cli, const char *word, cli_cmd_handle_t *out) {
-  cli_cmd_handle_t menu = cli_menu_context_parent(cli);
-  int8_t rc = cli_resolve_one(cli, word, menu, CLI_CMD_INVALID, out);
+  cli_cmd_handle_t level = cli_menu_context_parent(cli);
+  bool listed = cli_builtins_listed(level);
+  cli_cmd_handle_t own_exact = CLI_CMD_INVALID;
+  cli_cmd_handle_t builtin_exact = CLI_CMD_INVALID;
+  cli_cmd_handle_t first = CLI_CMD_INVALID;
+  cli_len_t count = 0;
+  /* An empty word (a quoted "") names no command: as a prefix it would match them all. */
+  cli_poolsize_t scan = (word[0] != '\0') ? cli->cmd_pool_size : 0;
 
-  if (rc == CLI_ERR && menu != CLI_CMD_ROOT) {
-    int8_t root_rc = cli_resolve_one(cli, word, CLI_CMD_ROOT, menu, out);
-    if (root_rc != CLI_ERR) {
-      rc = root_rc;
+  for (cli_poolsize_t i = 0; i < scan; i++) {
+    const cli_cmd_struct_t *cmd = &cli->cmd_pool[i];
+    bool own = cli_cmd_selectable(cli, cmd, level);
+    bool builtin = !own && cli_builtin_offered(cli, i);
+    bool abbreviated = False;
+
+    if (own && cli_cmd_exact(cmd, word)) {
+      if (own_exact == CLI_CMD_INVALID) {
+        own_exact = i;
+      }
+    } else if (builtin && cli_cmd_exact(cmd, word)) {
+      if (builtin_exact == CLI_CMD_INVALID) {
+        builtin_exact = i;
+      }
+    } else if (CLI_CMD_IS_HIDDEN(cmd)) {
+      /* Hidden commands match only exactly. */
+    } else if (own) {
+      abbreviated = (cli_cmd_prefix_text(cmd, word) != NULL);
+    } else if (builtin && listed) {
+      const char *label = NULL;
+      abbreviated = (cli_builtin_keyword(cli, cmd, word, level, &label) != NULL);
+    } else {
+      /* Not offered at this level. */
+    }
+
+    if (abbreviated) {
+      count++;
+      if (count == 1) {
+        first = i;
+      }
     }
   }
 
-  return rc;
+  return cli_match_result((own_exact != CLI_CMD_INVALID) ? own_exact : builtin_exact, count,
+                          first, out);
+}
+
+/**
+ * @brief Test whether the built-ins are listed (and may be abbreviated) at @p level: always at
+ *        the top level, in a submenu per @c CLI_SUBMENU_LISTS_BUILTINS.
+ */
+static bool cli_builtins_listed(cli_cmd_handle_t level) {
+  bool listed;
+
+#if CLI_SUBMENU_LISTS_BUILTINS
+  (void)level;
+  listed = True;
+#else
+  listed = (level == CLI_CMD_ROOT);
+#endif
+
+  return listed;
+}
+
+/**
+ * @brief Test whether @p h is a built-in the session can use here, other than one it is
+ *        already inside.
+ */
+static bool cli_builtin_offered(const cli_struct_t *cli, cli_cmd_handle_t h) {
+  return cli_cmd_selectable(cli, &cli->cmd_pool[h], CLI_CMD_BUILTIN) &&
+         !cli_is_within(cli, cli->context, h);
+}
+
+/** @brief Test whether @p h is in the command tree (not detached by a removal). */
+static bool cli_cmd_attached(const cli_struct_t *cli, cli_cmd_handle_t h) {
+  return cli_is_within(cli, h, CLI_CMD_ROOT) || cli_is_within(cli, h, CLI_CMD_BUILTIN);
 }
 
 /**
@@ -4972,7 +5043,7 @@ static int8_t cli_walk_words(cli_struct_t *cli, const char *argv[], int count,
     if (d == 0) {
       rc = cli_resolve_first(cli, argv[0], &h);
     } else {
-      rc = cli_resolve_one(cli, argv[d], level, CLI_CMD_INVALID, &h);
+      rc = cli_resolve_one(cli, argv[d], level, &h);
     }
     if (rc == CLI_OK) {
       level = h;
@@ -5144,13 +5215,13 @@ static void cli_tab_complete_words(cli_struct_t *cli, char *scratch) {
     cli_write_char(cli, '\a');
     done = True;
   }
-  bool with_root = (depth == 0);
+  bool first_word = (depth == 0);
 
   if (!done) {
     /* Pass 1: count matches and compute the common prefix of the matched keywords
      * (name or alias — whichever the partial word actually matched). */
     cli_match_ctx_struct_t match = {.complete = {0, NULL, 0}};
-    cli_foreach_match(cli, partial, parent, with_root, cli_complete_cb, &match);
+    cli_foreach_match(cli, partial, parent, first_word, cli_complete_cb, &match);
 
     cli_len_t count = match.complete.count;
     const char *first_text = match.complete.first_text;
@@ -5198,7 +5269,7 @@ static void cli_tab_complete_words(cli_struct_t *cli, char *scratch) {
       /* Pass 2: list all candidates */
       cli_match_ctx_struct_t listing = {.help = {False, False}};
       cli_input_newline(cli);
-      cli_foreach_match(cli, partial, parent, with_root, cli_print_help_cb, &listing);
+      cli_foreach_match(cli, partial, parent, first_word, cli_print_help_cb, &listing);
       cli_redraw_line(cli);
     }
   }
@@ -5980,8 +6051,8 @@ static void cli_after_command(cli_struct_t *cli, int8_t exec_rc, int8_t *rc) {
 }
 
 /**
- * @brief Ctrl-D on an empty line: run the quit command (hook and policy) as if 'quit'
- *        had been typed, with the same output handling as any command.
+ * @brief Ctrl-D on an empty line: run the quit handler (hook and policy) at any level, with
+ *        the same output handling as any command.
  *
  * @param[in] cli  Active CLI session.
  *
@@ -6026,7 +6097,7 @@ static int8_t cli_execute_command(cli_struct_t *cli, const char *argv[], cli_arg
     if (depth == 0) {
       r = cli_resolve_first(cli, argv[0], &h);
     } else {
-      r = cli_resolve_one(cli, argv[depth], parent, CLI_CMD_INVALID, &h);
+      r = cli_resolve_one(cli, argv[depth], parent, &h);
     }
 
     if (r == CLI_ERR) {
@@ -6070,7 +6141,7 @@ static int8_t cli_execute_command(cli_struct_t *cli, const char *argv[], cli_arg
            * removed the command, whose slot may hold another command by now; or removed a
            * submenu above it, which leaves it detached with its subcommands unreachable. */
           if (rc == CLI_OK && rem_argc == 1 && cli_session_kept(cli, &mark) &&
-              cli->exec_cmd[slot] == h && cli_is_within(cli, h, CLI_CMD_ROOT) &&
+              cli->exec_cmd[slot] == h && cli_cmd_attached(cli, h) &&
               cli_cmd_has_children(cli, h)) {
             if (cli_context_enter(cli, h, slot) != CLI_OK) {
               CLI_DIAG(cli, "% Navigation depth limit reached.");
@@ -7047,6 +7118,33 @@ static void cli_nav_relocate(cli_struct_t *cli, cli_cmd_handle_t removed,
     for (uint8_t k = 0U; k < cli_nav_floors_active(cli); k++) {
       cli->nav_floor[k] = (uint8_t)(cli->nav_floor[k] - dropped_below[k]);
     }
+  }
+}
+
+/**
+ * @brief Leave the built-in @p removed (about to be deleted): return to the level it was
+ *        entered from, as @c exit would. Unlike other submenus it has no parent level.
+ */
+static void cli_nav_leave(cli_struct_t *cli, cli_cmd_handle_t removed) {
+  uint8_t depth = cli->nav_depth;
+  uint8_t inside = (uint8_t)(depth + 1U); /* lowest level inside it; none yet */
+
+  for (uint8_t i = 0U; i < depth && inside > depth; i++) {
+    if (cli_is_within(cli, cli->nav_stack[i].context, removed)) {
+      inside = i;
+    }
+  }
+  if (inside > depth && cli_is_within(cli, cli->context, removed)) {
+    inside = depth; /* the current level */
+  }
+
+  if (inside == 0U) {
+    /* Not reached: entering a submenu saves the level below it. */
+    cli_nav_relocate(cli, removed, CLI_CMD_ROOT);
+  } else if (inside <= depth) {
+    cli_nav_return(cli, (uint8_t)(inside - 1U));
+  } else {
+    /* Not inside it. */
   }
 }
 

@@ -27,6 +27,7 @@ A command-line interface library written in **pure C99** with **100 % static mem
     - [Custom transport](#custom-transport)
   - [API Reference](#api-reference)
     - [Command Registration](#command-registration)
+      - [Where commands work](#where-commands-work)
       - [Command handler signature](#command-handler-signature)
       - [Commands with a context](#commands-with-a-context)
     - [Privilege Levels and Modes](#privilege-levels-and-modes)
@@ -34,6 +35,8 @@ A command-line interface library written in **pure C99** with **100 % static mem
       - [Built-in modes](#built-in-modes)
       - [Custom modes](#custom-modes)
     - [Output and Pipe Filters](#output-and-pipe-filters)
+      - [Quoted arguments](#quoted-arguments)
+      - [Inline help](#inline-help)
     - [Authentication](#authentication)
     - [Non-Blocking / Embedded Usage](#non-blocking--embedded-usage)
     - [Programmatic Command Execution](#programmatic-command-execution)
@@ -473,8 +476,9 @@ static cli_cmd_struct_t s_cmd_pool[CLI_MAX_COMMANDS];
 void setup_commands(void)
 {
     cli_init(&s_cli, "host", &transport, NULL, s_cmd_pool, CLI_MAX_COMMANDS);
+    cli_add_builtin_cmds(&s_cli); // exit, help, ... (see Built-in Commands)
 
-    // Root command (no parent)
+    // Top-level command
     cli_cmd_handle_t h_show =
         cli_register_command(&s_cli, CLI_CMD_ROOT,
             "show", NULL,
@@ -492,8 +496,35 @@ void setup_commands(void)
         "hostname", cmd_set_hostname,
         CLI_PRIV_PRIVILEGED, CLI_MODE_CONFIG,
         "Set system hostname");
+
+    // A built-in of your own: works at every level
+    cli_register_command(&s_cli, CLI_CMD_BUILTIN,
+        "logout", cmd_logout,
+        CLI_PRIV_USER, CLI_MODE_ANY,
+        "End the session");
 }
 ```
+
+#### Where commands work
+
+The parent decides where a command works:
+
+| Parent | Works |
+| --- | --- |
+| `CLI_CMD_ROOT` | at the top level only |
+| a command's handle | inside that submenu only |
+| `CLI_CMD_BUILTIN` | at every level (`exit`, `help`, ...) |
+
+Inside a submenu, top-level commands are `% Unknown command`, as on Cisco IOS. `CLI_SUBMENU_LISTS_BUILTINS` (in `cli_config.h`) chooses what a submenu's `help`, `?` and Tab show:
+
+| | `1` (default, Cisco way) | `0` |
+| --- | --- | --- |
+| `calc> help` | `arith`, then the built-ins | `arith` |
+| Built-in typed in a submenu | full keyword or abbreviation | full keyword only |
+
+An exact keyword wins: the submenu's own command, then a built-in's. A submenu command with a built-in's keyword (its own `clear`) replaces the built-in there. With `1`, an abbreviation can match both (`ex` with a submenu `export` and `exit`) and is then ambiguous.
+
+`cli_exec()` runs a line at the current level, as if typed: inside a submenu, top-level commands (`quit` too) are unknown to it. `cli_cmd_builtin_quit()` ends the session from any level.
 
 #### Command handler signature
 
@@ -704,6 +735,8 @@ Runs the full pipeline (trim, tokenize, resolve, callback) on the string. No ext
 
 `cli_exec()` may be called from inside a command handler (up to `CLI_MAX_EXEC_DEPTH` nested commands). The nested command's output goes through the outer command's pipe filter, so the nested line itself cannot contain a `|` filter.
 
+The line runs at the session's current level, as if typed there: while the user is in a submenu, top-level commands are unknown to it ([Where commands work](#where-commands-work)).
+
 #### `cli_exec_argv` — Execute pre-parsed arguments
 
 ```c
@@ -762,22 +795,24 @@ static cli_transport_ret_t cap_write(void *ctx, const uint8_t *data,
 
 ### Built-in Commands
 
-These are registered by calling `cli_add_builtin_cmds(cli)`:
+These are registered by calling `cli_add_builtin_cmds(cli)`. As on Cisco IOS, `quit`, `enable`, `disable` and `configure` work at the top level only; the others at every level (`CLI_CMD_BUILTIN`).
 
-| Command | Mode | Privilege | Action |
-|---|---|---|---|
-| `exit` | any | user | Leave current mode; quit if already in exec |
-| `quit` | any | user | End the session |
-| `enable` | exec | user | Enter privileged mode (prompts for secret if set) |
-| `disable` | enable | privileged | Return to user exec mode |
-| `configure` | enable | privileged | Enter global config mode |
-| `end` | config | privileged | Return to privileged exec mode |
-| `help` | any | user | Show available commands |
-| `usage` | any | user | Usage and quick-start topics (submenu) |
-| `usage commands` | any | user | Show common command usage |
-| `usage keys` | any | user | Show line-edit key bindings |
-| `history` | any | user | Display command history |
-| `clear` | any | user | Clear terminal screen |
+| Command | Works | Mode | Privilege | Action |
+| --- | --- | --- | --- | --- |
+| `exit` | every level | any | user | Leave current mode; quit if already in exec |
+| `quit` | top level | any | user | End the session |
+| `enable` | top level | exec | user | Enter privileged mode (prompts for secret if set) |
+| `disable` | top level | enable | privileged | Return to user exec mode |
+| `configure` | top level | enable | privileged | Enter global config mode |
+| `end` | every level | config | privileged | Return to privileged exec mode |
+| `help` | every level | any | user | Show available commands |
+| `usage` | every level | any | user | Usage and quick-start topics (submenu) |
+| `usage commands` | every level | any | user | Show common command usage |
+| `usage keys` | every level | any | user | Show line-edit key bindings |
+| `history` | every level | any | user | Display command history |
+| `clear` | every level | any | user | Clear terminal screen |
+
+Ctrl-D ends the session at any level.
 
 ---
 

@@ -360,21 +360,21 @@ static void cli_register_commands(cli_struct_t *cli) {
   cli_cmd_handle_t h_calc;
   cli_cmd_handle_t h_arith;
 
-  cli_register_command(cli, CLI_CMD_ROOT, "exit", cli_cmd_builtin_exit, CLI_PRIV_USER, CLI_MODE_ANY,
-                  "Exit");
+  cli_register_command(cli, CLI_CMD_BUILTIN, "exit", cli_cmd_builtin_exit, CLI_PRIV_USER,
+                  CLI_MODE_ANY, "Exit");
   cli_register_command(cli, CLI_CMD_ROOT, "quit", cli_cmd_builtin_quit, CLI_PRIV_USER, CLI_MODE_ANY,
                   "Quit");
 
-  cli_register_command(cli, CLI_CMD_ROOT, "help", cli_cmd_builtin_help, CLI_PRIV_USER, CLI_MODE_ANY,
-                  "Help");
+  cli_register_command(cli, CLI_CMD_BUILTIN, "help", cli_cmd_builtin_help, CLI_PRIV_USER,
+                  CLI_MODE_ANY, "Help");
 #if CLI_ENABLE_HISTORY
-  cli_register_command(cli, CLI_CMD_ROOT, "history", cli_cmd_builtin_history, CLI_PRIV_USER,
+  cli_register_command(cli, CLI_CMD_BUILTIN, "history", cli_cmd_builtin_history, CLI_PRIV_USER,
                   CLI_MODE_ANY, "History");
 #endif
 
 //>! Uncomment on ANSI/VT100 compatabile terminal like PuTTY
   if (cli->ansi_supported == true) {
-    h_clear = cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("clear"), cli_cmd_builtin_clear_screen,
+    h_clear = cli_add_command(cli, CLI_CMD_BUILTIN, CLI_STR("clear"), cli_cmd_builtin_clear_screen,
                               CLI_PRIV_USER, CLI_MODE_ANY, CLI_STR("Clear screen"));
     (void)h_clear; /* used only for the alias */
 

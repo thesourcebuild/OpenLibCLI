@@ -538,6 +538,7 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *a
     mp_store_global(MP_QSTR_CLI_ERR_QUIT, mp_obj_new_int(CLI_ERR_QUIT));
     mp_store_global(MP_QSTR_CLI_ERR_AUTH, mp_obj_new_int(CLI_ERR_AUTH));
     mp_store_global(MP_QSTR_CLI_CMD_ROOT, mp_obj_new_int(CLI_CMD_ROOT));
+    mp_store_global(MP_QSTR_CLI_CMD_BUILTIN, mp_obj_new_int(CLI_CMD_BUILTIN));
     mp_store_global(MP_QSTR_CLI_CMD_INVALID, mp_obj_new_int(CLI_CMD_INVALID));
     mp_store_global(MP_QSTR_PRIV_USER, mp_obj_new_int(CLI_PRIV_USER));
     mp_store_global(MP_QSTR_PRIV_PRIVILEGED, mp_obj_new_int(CLI_PRIV_PRIVILEGED));

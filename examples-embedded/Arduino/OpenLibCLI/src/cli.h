@@ -111,6 +111,14 @@ extern "C" {
 // #pragma message("cli_config: config/cli_config.h (legacy fallback)")
 #endif
 
+/* An application's own config header from before 0.10.0 lacks this option. */
+#ifndef CLI_SUBMENU_LISTS_BUILTINS
+#define CLI_SUBMENU_LISTS_BUILTINS 1
+#endif
+#if (CLI_SUBMENU_LISTS_BUILTINS != 0) && (CLI_SUBMENU_LISTS_BUILTINS != 1)
+#error "CLI_SUBMENU_LISTS_BUILTINS must be 0 or 1"
+#endif
+
 #if defined(__AVR__) || defined(ARDUINO_ARCH_AVR)
 #include <avr/pgmspace.h>
 #endif
@@ -151,8 +159,11 @@ extern "C" {
 /** @brief Sentinel value meaning "invalid command handle" / error. */
 #define CLI_CMD_INVALID (-1)
 
-/** @brief Explicit root-level parent handle for @c cli_add_command(). */
+/** @brief Parent for a top-level command: it works at the top level only. */
 #define CLI_CMD_ROOT (-2)
+
+/** @brief Parent for a built-in (@c exit, @c help, ...): it works at every level. */
+#define CLI_CMD_BUILTIN (-3)
 
 /* Return Codes -------------------------------------------------------------------------*/
 
@@ -188,12 +199,12 @@ extern "C" {
 
 /** @defgroup CLI_Modes Mode Identifiers
  *  @brief Modes control which commands are visible and executable.
- *        @c CLI_MODE_ANY matches every mode and is used for commands valid
- * everywhere. User-defined modes must start at @c CLI_MODE_USER_BASE.
+ *        @c CLI_MODE_ANY matches every mode (where a command works is its parent: top level,
+ *        submenu or built-in). User-defined modes must start at @c CLI_MODE_USER_BASE.
  *  @{
  */
 
-#define CLI_MODE_ANY       ((cli_mode_t)0)  /**< Match every mode always visible. */
+#define CLI_MODE_ANY       ((cli_mode_t)0)  /**< Match every mode. */
 #define CLI_MODE_EXEC      ((cli_mode_t)1)  /**< Unprivileged exec mode. */
 #define CLI_MODE_ENABLE    ((cli_mode_t)2)  /**< Privileged exec ("enable") mode. */
 #define CLI_MODE_CONFIG    ((cli_mode_t)3)  /**< Global configuration mode. */
@@ -360,8 +371,8 @@ typedef int cli_poolsize_t; /** @brief Pool size / capacity. */
 /**
  * @brief Opaque integer index into the command pool.
  *
- * Use @c CLI_CMD_ROOT as the "root-level parent" value when registering a
- * top-level command.
+ * Use @c CLI_CMD_ROOT as the parent of a top-level command, @c CLI_CMD_BUILTIN for a
+ * built-in.
  */
 typedef cli_poolsize_t cli_cmd_handle_t;
 
@@ -687,7 +698,7 @@ struct cli_cmd_s {
   char help[CLI_MAX_HELP_LEN]; /**< One-line help string shown by @c ?. */
 #endif
 
-  cli_cmd_handle_t parent; /**< Pool index of the parent node, or @c CLI_CMD_ROOT. */
+  cli_cmd_handle_t parent; /**< Parent node, @c CLI_CMD_ROOT or @c CLI_CMD_BUILTIN. */
   cli_mode_t mode;         /**< Required mode (@c CLI_MODE_ANY or a specific mode). */
   cli_priv_t privilege;    /**< Minimum privilege level required to run this command. */
   uint8_t flags;           /**< Bitmask of @c CLI_CMD_FLAG_* values. */
@@ -1486,14 +1497,19 @@ OPENLIBCLI_API void cli_set_auth_lockout_duration(cli_struct_t *cli, uint32_t se
  *
  * A name (or alias) may appear only once among the children of @p parent whose
  * modes overlap (same mode, or either one @c CLI_MODE_ANY), compared without
- * regard to case; otherwise the command could never be selected.
+ * regard to case; otherwise the command could never be selected. Top-level commands and
+ * built-ins count as one set of children.
+ *
+ * A command works where its parent puts it: a top-level command at the top level only, a
+ * subcommand inside its submenu, a built-in at every level. A submenu lists the built-ins
+ * per @c CLI_SUBMENU_LISTS_BUILTINS.
  *
  * On AVR, @p name and @p help must be program-memory strings (@c CLI_STR() /
  * @c cli_register_command()); the same applies to alias names.
  *
  * @param[in] cli         Active CLI session.
- * @param[in] parent      Handle of an existing command node, or
- *                        @c CLI_CMD_ROOT for a root-level command.
+ * @param[in] parent      Handle of an existing command node, @c CLI_CMD_ROOT for a
+ *                        top-level command, or @c CLI_CMD_BUILTIN for a built-in.
  * @param[in] name        Command keyword string: non-empty, shorter than
  *                        @c CLI_MAX_NAME_LEN, printable ASCII (no whitespace, control
  *                        characters or bytes above 0x7E, which cannot be typed) and
@@ -1578,8 +1594,8 @@ OPENLIBCLI_API cli_cmd_handle_t cli_add_command_ctx(cli_struct_t *cli, cli_cmd_h
  *
  * @code
  *   cli_cmd_handle_t h = cli_add_command(cli, CLI_CMD_ROOT,
- *       "clear", cmd_clear, CLI_PRIV_USER, CLI_MODE_ANY, "Clear screen");
- *   cli_add_command_duplicate(cli, h, "cls");
+ *       "reload", cmd_reload, CLI_PRIV_USER, CLI_MODE_ANY, "Reload the system");
+ *   cli_add_command_duplicate(cli, h, "reboot");
  * @endcode
  *
  * @param[in] cli         Active CLI session.
@@ -1608,9 +1624,9 @@ OPENLIBCLI_API cli_cmd_handle_t cli_add_command_duplicate(cli_struct_t *cli,
  *
  * @code
  *   cli_cmd_handle_t h = cli_add_command(cli, CLI_CMD_ROOT,
- *       "clear", cmd_clear, CLI_PRIV_USER, CLI_MODE_ANY, "Clear screen");
- *   cli_cmd_add_alias(cli, h, "cls");
- *   cli_cmd_add_alias(cli, h, "refresh");
+ *       "reload", cmd_reload, CLI_PRIV_USER, CLI_MODE_ANY, "Reload the system");
+ *   cli_cmd_add_alias(cli, h, "reboot");
+ *   cli_cmd_add_alias(cli, h, "restart");
  * @endcode
  *
  * @param[in] cli         Active CLI session.
@@ -1632,7 +1648,7 @@ OPENLIBCLI_API int8_t cli_cmd_add_alias(cli_struct_t *cli, cli_cmd_handle_t hand
  * unreachable even if the freed slot is reused by a new command; use
  * @c cli_remove_command_recursive to remove a subtree. A session currently inside
  * the removed submenu, or inside any submenu below it, is moved to the removed
- * node's parent.
+ * node's parent; for a built-in, back to the level it was entered from.
  *
  * @param[in] cli     Active CLI session.
  * @param[in] handle  Handle of the command to remove. Handle returned by @c cli_add_command.
@@ -1646,10 +1662,11 @@ OPENLIBCLI_API int8_t cli_remove_command(cli_struct_t *cli, cli_cmd_handle_t han
  *        tree.
  *
  * Each command is removed as by @c cli_remove_command(): a session inside any submenu of
- * the subtree is moved to @p handle's parent.
+ * the subtree is moved to @p handle's parent (for a built-in, to the level it was entered
+ * from).
  *
  * @param[in] cli     Active CLI session.
- * @param[in] handle  Handle of the root command to remove.
+ * @param[in] handle  Handle of the subtree's top command to remove.
  *
  * @return @c CLI_OK when @p handle and its subtree were removed, or @c CLI_ERR for an
  *         invalid handle.
@@ -1742,6 +1759,10 @@ OPENLIBCLI_API void cli_tick_stats_reset(cli_struct_t *cli);
  *
  * Arguments containing spaces, @c | or @c ? are written in double quotes
  * (@c "a b"); inside quotes @c \\" and @c \\\\ escape a quote and a backslash.
+ *
+ * The line runs at the session's current level, as if typed there: inside a submenu,
+ * top-level commands (@c quit included) are unknown. @c cli_cmd_builtin_quit() ends the
+ * session from any level.
  *
  * The command is copied into the free part of the session's input buffer, after
  * the line being edited (or a password being typed) and after the lines of any
@@ -2036,11 +2057,11 @@ OPENLIBCLI_API int cli_sscanf(const char *str, const char *fmt, void *out);
 /**
  * @brief Register all built-in commands into a CLI instance.
  *
- * Registers @c exit, @c quit, @c enable, @c disable, @c end, @c configure,
- * @c help, @c usage (with @c commands and @c keys), @c clear / @c cls (ANSI
- * terminals; the alias needs @c CLI_ENABLE_ALIASES) and, if enabled, @c history.
- * They take up to 12 pool entries; the longest name, @c configure, needs
- * @c CLI_MAX_NAME_LEN of at least 10.
+ * Built-ins (@c CLI_CMD_BUILTIN, every level): @c exit, @c end, @c help, @c history (if
+ * enabled), @c clear / @c cls (ANSI terminals; the alias needs @c CLI_ENABLE_ALIASES) and
+ * @c usage (with @c commands and @c keys). Top-level commands: @c quit, @c enable,
+ * @c disable and @c configure. They take up to 12 pool entries; the longest name,
+ * @c configure, needs @c CLI_MAX_NAME_LEN of at least 10.
  *
  * @param[in] cli  Pointer to an initialised CLI instance.
  *

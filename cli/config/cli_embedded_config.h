@@ -175,6 +175,12 @@ extern "C" {
 #define CLI_ENABLE_ALIASES 0 /**< AVR: alias support disabled to save RAM. */
 #endif
 
+#ifndef CLI_SUBMENU_LISTS_BUILTINS
+/**< A submenu's help, ? and Tab: 1 = its commands, then the built-ins (Cisco IOS style);
+ *   0 = only its commands, built-ins typed in full. */
+#define CLI_SUBMENU_LISTS_BUILTINS 1
+#endif
+
 #ifndef CLI_ENABLE_COMMAND_CONTEXT
 #define CLI_ENABLE_COMMAND_CONTEXT 0 /**< AVR: commands with a context omitted (2 pointers/node). */
 #endif
@@ -321,6 +327,12 @@ extern "C" {
 
 #ifndef CLI_ENABLE_ALIASES
 #define CLI_ENABLE_ALIASES 0 /**< alias support (0 = disabled). */
+#endif
+
+#ifndef CLI_SUBMENU_LISTS_BUILTINS
+/**< A submenu's help, ? and Tab: 1 = its commands, then the built-ins (Cisco IOS style);
+ *   0 = only its commands, built-ins typed in full. */
+#define CLI_SUBMENU_LISTS_BUILTINS 1
 #endif
 
 #ifndef CLI_ENABLE_COMMAND_CONTEXT

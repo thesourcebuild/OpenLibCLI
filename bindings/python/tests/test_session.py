@@ -176,6 +176,21 @@ def test_cli_exec_runs_handler_and_reports_unknown(setup):
     assert session.cli_exec("nosuchcommand") != cli.CLI_OK
 
 
+def test_builtin_runs_in_a_submenu_top_level_command_does_not(setup):
+    session, transport = setup
+    ran = []
+    menu = session.cli_add_command(cli.CLI_CMD_ROOT, "menu", lambda *a: None)
+    session.cli_add_command(menu, "item", lambda s, c, n, a: ran.append(c))
+    session.cli_add_command(cli.CLI_CMD_BUILTIN, "anywhere", lambda s, c, n, a: ran.append(c))
+    session.cli_add_command(cli.CLI_CMD_ROOT, "toponly", lambda s, c, n, a: ran.append(c))
+    started(session, transport)
+
+    run(session, transport, "menu\r")
+    out = run(session, transport, "anywhere\r") + run(session, transport, "toponly\r")
+    assert ran == ["anywhere"]
+    assert "Unknown command: toponly" in out
+
+
 def test_command_exception_is_raised_to_the_caller(setup):
     session, _ = setup
 

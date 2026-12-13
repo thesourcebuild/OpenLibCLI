@@ -360,8 +360,8 @@ static void register_test_commands(void) {
                         "");
 }
 
-/** Create a fresh session (same pool every time, like the example servers). */
-static void session_new(void) {
+/** Create a fresh session with no commands (same pool every time). */
+static void session_new_empty(void) {
   cli_transport_struct_t tp;
   cli_platform_struct_t pf;
 
@@ -381,9 +381,14 @@ static void session_new(void) {
   out_clear();
 
   cli_init(&s_cli, "rtr", &tp, &pf, s_pool, TEST_POOL_SIZE);
+  cli_set_idle_timeout(&s_cli, 0U);
+}
+
+/** Create a fresh session with the built-ins and the test commands, like the example servers. */
+static void session_new(void) {
+  session_new_empty();
   cli_add_builtin_cmds(&s_cli);
   register_test_commands();
-  cli_set_idle_timeout(&s_cli, 0U);
 }
 
 static void session_start(void) {
@@ -664,10 +669,11 @@ static void test_submenu_privilege_nested_removal(void) {
                                      CLI_MODE_EXEC, "");
   h = cli_add_command(&s_cli, s_enclosing_menu, "ttt", cmd_ok, CLI_PRIV_USER, CLI_MODE_ANY, "");
   (void)cli_add_command(&s_cli, h, "leaf", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
-  h = cli_add_command(&s_cli, CLI_CMD_ROOT, "outer", cmd_grant_then_exec, CLI_PRIV_USER,
+  /* Built-ins, so they run inside 'ttt'. */
+  h = cli_add_command(&s_cli, CLI_CMD_BUILTIN, "outer", cmd_grant_then_exec, CLI_PRIV_USER,
                       CLI_MODE_EXEC, "");
   (void)cli_add_command(&s_cli, h, "o1", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "inner", cmd_remove_menu, CLI_PRIV_USER,
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "inner", cmd_remove_menu, CLI_PRIV_USER,
                         CLI_MODE_ANY, "");
   session_start();
 
@@ -784,18 +790,29 @@ static void test_submenu_lists_reachable_commands(void) {
   session_start();
   type("zz\r");
 
-#if CLI_ENABLE_ALIASES
-  /* 'show' is taken over by 'showx' here, but its alias still reaches it: listed by that. */
+  /* The top-level 'show' and its alias are not offered in a submenu. */
   out_clear();
   type("?");
-  ASSERT_OUT("display");
-  type("\x15");
+  ASSERT_OUT("showx");
+  ASSERT_NOT_OUT("display");
+  ASSERT_NOT_OUT("  show ");
+#if CLI_SUBMENU_LISTS_BUILTINS && CLI_ENABLE_ALIASES
+  ASSERT_OUT("  cls "); /* the built-in 'clear', by the alias zz doesn't take */
 #endif
+  type("\x15");
+  out_clear();
+  type("display\r");
+  ASSERT_OUT("% Unknown command");
 
-  /* 'clear' here is the submenu's command: not advertised as clearing the screen. */
+  /* zz's own 'clear' takes the keyword; 'cls' still clears the screen. */
   out_clear();
   type("usage commands\r");
+  ASSERT_NOT_OUT("clear / cls");
+#if CLI_ENABLE_ALIASES
+  ASSERT_OUT("  cls               Clear screen");
+#else
   ASSERT_NOT_OUT("Clear screen");
+#endif
   TEST_END();
 }
 
@@ -1907,10 +1924,11 @@ static void test_hidden_command_shadows_only_exactly(void) {
 
   TEST_START("hidden_command_shadows_only_exactly");
   session_new();
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "debug", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "debug", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY,
+                        "");
   menu = cli_add_command(&s_cli, CLI_CMD_ROOT, "lab", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
   /* A hidden command matches only its full name: "debug" does not reach "debugger", so it
-   * does not take the root keyword over either. */
+   * does not take the built-in's keyword either. */
   cli_hide_command(&s_cli, cli_add_command(&s_cli, menu, "debugger", cmd_echo, CLI_PRIV_USER,
                                            CLI_MODE_ANY, ""));
   session_start();
@@ -1931,19 +1949,19 @@ static void test_shadowed_root_keyword(void) {
 
   TEST_START("shadowed_root_keyword");
   session_new();
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "debug", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "deploy", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY,
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "debug", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY,
+                        "");
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "deploy", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY,
                         "");
   menu = cli_add_command(&s_cli, CLI_CMD_ROOT, "lab", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
   (void)cli_add_command(&s_cli, menu, "item", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
-  /* A hidden submenu command (prints "ARGS") takes over the root keyword 'debug'. */
+  /* A hidden submenu command (prints "ARGS") takes the built-in's keyword 'debug'. */
   cli_hide_command(&s_cli,
                    cli_add_command(&s_cli, menu, "debug", cmd_echo, CLI_PRIV_USER, CLI_MODE_ANY, ""));
   session_start();
   type("lab\r");
 
-  /* An abbreviation of the taken-over keyword reaches neither command: Enter, '?' and Tab
-   * agree. */
+  /* An abbreviation of the taken keyword reaches neither command: Enter, '?' and Tab agree. */
   out_clear();
   type("deb\r");
   ASSERT_OUT("% Unknown command: deb");
@@ -1960,7 +1978,8 @@ static void test_shadowed_root_keyword(void) {
   ASSERT_OUT("ARGS");
   ASSERT_NOT_OUT("RAN:");
 
-  /* 'de' is not ambiguous: the only root command it can still reach is 'deploy'. */
+#if CLI_SUBMENU_LISTS_BUILTINS
+  /* 'de' is not ambiguous: the only built-in it can still reach is 'deploy'. */
   out_clear();
   type("de\r");
   ASSERT_NOT_OUT("Ambiguous");
@@ -1970,6 +1989,15 @@ static void test_shadowed_root_keyword(void) {
   ASSERT_OUT("deploy");
   ASSERT_NOT_OUT("  debug");
   type("\x15");
+#else
+  /* Built-ins are not abbreviated in a submenu. */
+  out_clear();
+  type("de\r");
+  ASSERT_OUT("% Unknown command: de");
+#endif
+  out_clear();
+  type("deploy\r");
+  ASSERT_OUT("RAN:deploy");
   TEST_END();
 }
 
@@ -2123,8 +2151,8 @@ static void test_help_after_arguments(void) {
   TEST_END();
 }
 
-static void test_submenu_offers_root_commands(void) {
-  TEST_START("submenu_offers_root_commands");
+static void test_submenu_offers_only_its_commands(void) {
+  TEST_START("submenu_offers_only_its_commands");
   session_new();
   session_start();
 
@@ -2133,21 +2161,57 @@ static void test_submenu_offers_root_commands(void) {
   out_clear();
 
 #if CLI_ENABLE_TAB_COMPLETION
-  /* 'ec' matches nothing in the submenu; execution would run the root 'echo'. */
+  /* The top-level 'echo' is not offered in a submenu. */
   ASSERT_EQ(type("ec\t"), CLI_OK);
-  ASSERT_OUT("echo ");
+  ASSERT_OUT("\a");
   out_clear();
 #endif
   ASSERT_EQ(type("\x15?"), CLI_OK);
   ASSERT_OUT("arith");
-  ASSERT_OUT("echo");
+  ASSERT_NOT_OUT("echo");
+  ASSERT_NOT_OUT("  show");
+#if CLI_SUBMENU_LISTS_BUILTINS
+  ASSERT_OUT("  exit ");
+  ASSERT_OUT("  help ");
+#else
+  ASSERT_NOT_OUT("exit");
+  ASSERT_NOT_OUT("help");
+#endif
   out_clear();
   ASSERT_EQ(type("\x15help\r"), CLI_OK);
   ASSERT_OUT("arith");
-  ASSERT_OUT("echo");
+  ASSERT_NOT_OUT("echo");
   out_clear();
-  ASSERT_EQ(type("help echo\r"), CLI_OK);
+  type("help echo\r");
+  ASSERT_OUT("Unknown");
+  out_clear();
+  type("echo hi\r");
+  ASSERT_OUT("% Unknown command: echo");
+  out_clear();
+  type("show version\r");
+  ASSERT_OUT("% Unknown command: show");
+  out_clear();
+  type("quit\r"); /* top-level only, as on Cisco IOS */
+  ASSERT_OUT("% Unknown command: quit");
+  ASSERT_EQ(cli_get_session_state(&s_cli), CLI_SESSION_RUN);
+
+#if CLI_ENABLE_HISTORY
+  /* Built-ins run by their full keyword; abbreviated only where they are listed. */
+  out_clear();
+  type("history\r");
   ASSERT_NOT_OUT("Unknown");
+  out_clear();
+  type("hist\r");
+#if CLI_SUBMENU_LISTS_BUILTINS
+  ASSERT_NOT_OUT("Unknown");
+#else
+  ASSERT_OUT("% Unknown command: hist");
+#endif
+#endif
+
+  /* Ctrl-D ends the session from a submenu too. */
+  cli_set_quit_policy(&s_cli, CLI_QUIT_POLICY_CLOSE_SESSION);
+  ASSERT_EQ(type("\x04"), CLI_ERR_QUIT);
   TEST_END();
 }
 
@@ -2923,18 +2987,24 @@ static void test_new_mode_starts_at_root(void) {
 
   TEST_START("new_mode_starts_at_root");
   session_new();
-  /* A submenu that stays in exec mode. */
+  /* A submenu that stays in exec mode, and a built-in that switches mode from it. */
   net = cli_add_command(&s_cli, CLI_CMD_ROOT, "net", cmd_name, CLI_PRIV_USER, CLI_MODE_EXEC, "");
   (void)cli_add_command(&s_cli, net, "ping", cmd_name, CLI_PRIV_USER, CLI_MODE_EXEC, "");
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "elevate", cli_cmd_builtin_enable,
+                        CLI_PRIV_USER, CLI_MODE_EXEC, "");
   session_start();
 
   type("net\r");
   ASSERT_EQ(s_cli.context, net);
   out_clear();
-  type("enable\r"); /* no secret: privileged exec, which has nothing to do with 'net' */
+  type("enable\r"); /* a top-level command: not reached in a submenu */
+  ASSERT_OUT("% Unknown command: enable");
+  ASSERT_EQ(s_cli.context, net);
+  out_clear();
+  type("elevate\r"); /* no secret: privileged exec, which has nothing to do with 'net' */
   ASSERT_EQ(s_cli.context, CLI_CMD_ROOT);
   ASSERT_OUT("rtr# ");
-  type("exit\r"); /* back where 'enable' was typed */
+  type("exit\r"); /* back where 'elevate' was typed */
   ASSERT_EQ(s_cli.context, net);
   ASSERT_EQ(cli_get_privilege(&s_cli), CLI_PRIV_USER);
   TEST_END();
@@ -5305,7 +5375,7 @@ static void test_history_index_recall(void) {
 static void test_submenu_hides_shadowed_root_command(void) {
   TEST_START("submenu_hides_shadowed_root_command");
   session_new();
-  /* "ar" is a root command and a prefix of "arith" in the calc submenu. */
+  /* "ar" is a top-level command, so not reached in calc: "ar" abbreviates "arith" there. */
   (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "ar", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "AR");
   session_start();
 
@@ -5314,10 +5384,281 @@ static void test_submenu_hides_shadowed_root_command(void) {
   type("?");
   ASSERT_OUT("arith");
   ASSERT_NOT_OUT("  ar ");
-  /* ... because typing it selects the submenu command, as '?' says. */
   type("\x15" "ar\r");
   ASSERT_NOT_OUT("RAN:ar");
   ASSERT_EQ(s_cli.nav_depth, 2);
+  TEST_END();
+}
+
+/* Built-ins (CLI_CMD_BUILTIN) and top-level commands (CLI_CMD_ROOT) ---------------------*/
+
+/** The in-use command named @p name, or CLI_CMD_INVALID. */
+static cli_cmd_handle_t find_cmd(const char *name) {
+  cli_cmd_handle_t found = CLI_CMD_INVALID;
+
+  for (int i = 0; i < TEST_POOL_SIZE && found == CLI_CMD_INVALID; i++) {
+    if ((s_pool[i].flags & CLI_CMD_FLAG_IN_USE) != 0U && strcmp(s_pool[i].name, name) == 0) {
+      found = (cli_cmd_handle_t)i;
+    }
+  }
+  return found;
+}
+
+static void test_builtin_registration(void) {
+  TEST_START("builtin_registration");
+  session_new();
+
+  ASSERT_EQ(s_pool[find_cmd("exit")].parent, CLI_CMD_BUILTIN);
+  ASSERT_EQ(s_pool[find_cmd("end")].parent, CLI_CMD_BUILTIN);
+  ASSERT_EQ(s_pool[find_cmd("help")].parent, CLI_CMD_BUILTIN);
+  ASSERT_EQ(s_pool[find_cmd("usage")].parent, CLI_CMD_BUILTIN);
+#if CLI_ENABLE_HISTORY
+  ASSERT_EQ(s_pool[find_cmd("history")].parent, CLI_CMD_BUILTIN);
+#endif
+  if (s_cli.ansi_supported) {
+    ASSERT_EQ(s_pool[find_cmd("clear")].parent, CLI_CMD_BUILTIN);
+  }
+  ASSERT_EQ(s_pool[find_cmd("quit")].parent, CLI_CMD_ROOT);
+  ASSERT_EQ(s_pool[find_cmd("enable")].parent, CLI_CMD_ROOT);
+  ASSERT_EQ(s_pool[find_cmd("disable")].parent, CLI_CMD_ROOT);
+  ASSERT_EQ(s_pool[find_cmd("configure")].parent, CLI_CMD_ROOT);
+
+  /* The top level and the built-ins share keywords; a submenu may take a built-in's. */
+  ASSERT_EQ(cli_add_command(&s_cli, CLI_CMD_ROOT, "help", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY,
+                            ""),
+            CLI_CMD_INVALID);
+  ASSERT_EQ(cli_add_command(&s_cli, CLI_CMD_BUILTIN, "echo", cmd_name, CLI_PRIV_USER,
+                            CLI_MODE_ANY, ""),
+            CLI_CMD_INVALID);
+  ASSERT_EQ(cli_add_command(&s_cli, CLI_CMD_BUILTIN, "exit", cmd_name, CLI_PRIV_USER,
+                            CLI_MODE_ANY, ""),
+            CLI_CMD_INVALID);
+  ASSERT_EQ(cli_add_command(&s_cli, (cli_cmd_handle_t)-4, "zzz", cmd_name, CLI_PRIV_USER,
+                            CLI_MODE_ANY, ""),
+            CLI_CMD_INVALID);
+  ASSERT_TRUE(cli_add_command(&s_cli, s_h_calc, "help", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY,
+                              "") != CLI_CMD_INVALID);
+  TEST_END();
+}
+
+static void test_top_level_unchanged(void) {
+  const char *exit_at;
+  const char *quit_at;
+  const char *echo_at;
+
+  TEST_START("top_level_unchanged");
+  session_new();
+  session_start();
+
+  /* One list in registration order: the built-ins, then the test commands. */
+  type("help\r");
+  exit_at = strstr(s_out, "  exit ");
+  quit_at = strstr(s_out, "  quit ");
+  echo_at = strstr(s_out, "  echo ");
+  ASSERT_TRUE(exit_at != NULL && quit_at != NULL && echo_at != NULL);
+  ASSERT_TRUE(exit_at < quit_at && quit_at < echo_at);
+
+  /* Abbreviations across both, as before. */
+  out_clear();
+  type("e\r");
+  ASSERT_OUT("% Ambiguous command: e");
+#if CLI_ENABLE_HISTORY
+  out_clear();
+  type("his\r");
+  ASSERT_NOT_OUT("Unknown");
+  ASSERT_NOT_OUT("Ambiguous");
+#endif
+  TEST_END();
+}
+
+static void test_submenu_takes_builtin_keywords(void) {
+  cli_cmd_handle_t menu;
+
+  TEST_START("submenu_takes_builtin_keywords");
+  session_new();
+  menu = cli_add_command(&s_cli, CLI_CMD_ROOT, "lab2", cmd_ok, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, menu, "clear", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, menu, "export", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, menu, "helpdesk", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  session_start();
+  type("lab2\r");
+
+  /* The submenu's own 'clear' runs; the built-in is still reached by 'cls'. */
+  out_clear();
+  type("clear\r");
+  ASSERT_OUT("RAN:clear");
+#if CLI_ENABLE_ALIASES
+  if (s_cli.ansi_supported) {
+    out_clear();
+    type("cls\r");
+    ASSERT_OUT("\x1b[2J");
+    ASSERT_NOT_OUT("RAN:");
+  }
+#endif
+
+  /* An exact built-in keyword wins over an abbreviation of a submenu command. */
+  out_clear();
+  type("help\r");
+  ASSERT_OUT("helpdesk");
+  ASSERT_NOT_OUT("RAN:helpdesk");
+
+  out_clear();
+  type("hel\r");
+#if CLI_SUBMENU_LISTS_BUILTINS
+  ASSERT_OUT("% Ambiguous command: hel");
+#else
+  ASSERT_OUT("RAN:helpdesk");
+#endif
+  out_clear();
+  type("ex\r");
+#if CLI_SUBMENU_LISTS_BUILTINS
+  ASSERT_OUT("% Ambiguous command: ex");
+#else
+  ASSERT_OUT("RAN:export");
+#endif
+  TEST_END();
+}
+
+static void test_enable_submenu_hides_top_level(void) {
+  cli_cmd_handle_t adm;
+
+  TEST_START("enable_submenu_hides_top_level");
+  session_new();
+  /* A submenu that stays in privileged exec mode. */
+  adm = cli_add_command(&s_cli, CLI_CMD_ROOT, "adm", cmd_name, CLI_PRIV_PRIVILEGED,
+                        CLI_MODE_ENABLE, "");
+  (void)cli_add_command(&s_cli, adm, "stat", cmd_name, CLI_PRIV_PRIVILEGED, CLI_MODE_ENABLE, "");
+  session_start();
+
+  type("enable\r");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_ENABLE);
+  type("adm\r");
+  ASSERT_EQ(s_cli.context, adm);
+  out_clear();
+  type("configure\r");
+  ASSERT_OUT("% Unknown command: configure");
+  out_clear();
+  type("disable\r");
+  ASSERT_OUT("% Unknown command: disable");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_ENABLE);
+  TEST_END();
+}
+
+static void test_builtin_submenu_navigation(void) {
+  cli_cmd_handle_t usage;
+
+  TEST_START("builtin_submenu_navigation");
+  session_new();
+  session_start();
+  usage = find_cmd("usage");
+
+  /* Entered from calc: it doesn't offer itself, and 'exit' goes back to calc. */
+  type("calc\r");
+  type("usage\r");
+  ASSERT_EQ(s_cli.context, usage);
+  out_clear();
+  type("?");
+  ASSERT_OUT("commands");
+  ASSERT_OUT("keys");
+  ASSERT_NOT_OUT("  usage");
+  type("\x15");
+  out_clear();
+  type("usage\r");
+  ASSERT_OUT("% Unknown command: usage");
+  type("exit\r");
+  ASSERT_EQ(s_cli.context, s_h_calc);
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_USER_BASE);
+
+  /* Removed while inside it: back to calc, and the next 'exit' to the top level. */
+  type("usage\r");
+  ASSERT_EQ(s_cli.context, usage);
+  ASSERT_EQ(cli_remove_command_recursive(&s_cli, usage), CLI_OK);
+  ASSERT_EQ(s_cli.context, s_h_calc);
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_USER_BASE);
+  out_clear();
+  type("\r");
+  ASSERT_OUT("calc> ");
+  type("exit\r");
+  ASSERT_EQ(s_cli.context, CLI_CMD_ROOT);
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_EXEC);
+
+  /* Entered from the top level and removed: back to the top level. */
+  session_new();
+  session_start();
+  usage = find_cmd("usage");
+  type("usage\r");
+  ASSERT_EQ(s_cli.context, usage);
+  ASSERT_EQ(cli_remove_command_recursive(&s_cli, usage), CLI_OK);
+  ASSERT_EQ(s_cli.context, CLI_CMD_ROOT);
+  ASSERT_EQ(s_cli.nav_depth, 0);
+  TEST_END();
+}
+
+static void test_exec_runs_at_current_level(void) {
+  TEST_START("exec_runs_at_current_level");
+  session_new();
+  session_start();
+  type("calc\r");
+
+  out_clear();
+  ASSERT_EQ(cli_exec(&s_cli, "show version"), CLI_ERR);
+  ASSERT_OUT("% Unknown command: show");
+  ASSERT_EQ(cli_exec(&s_cli, "quit"), CLI_ERR);
+  cli_set_quit_policy(&s_cli, CLI_QUIT_POLICY_CLOSE_SESSION);
+  ASSERT_EQ(cli_cmd_builtin_quit(&s_cli, "quit", 0, NULL), CLI_ERR_QUIT);
+  TEST_END();
+}
+
+static void test_embedded_demo_registration(void) {
+  cli_cmd_handle_t show;
+  cli_cmd_handle_t calc;
+
+  TEST_START("embedded_demo_registration");
+  /* As the embedded demos register: their own built-ins, CLI_MODE_ANY top-level commands. */
+  session_new_empty();
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "exit", cli_cmd_builtin_exit, CLI_PRIV_USER,
+                        CLI_MODE_ANY, "Exit Context");
+  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "quit", cli_cmd_builtin_quit, CLI_PRIV_USER,
+                        CLI_MODE_ANY, "Quit Session");
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "help", cli_cmd_builtin_help, CLI_PRIV_USER,
+                        CLI_MODE_ANY, "Show commands");
+  show = cli_add_command(&s_cli, CLI_CMD_ROOT, "show", NULL, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, show, "version", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "led", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "reboot", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY,
+                        "");
+  calc = cli_add_command(&s_cli, CLI_CMD_ROOT, "calc", cmd_calc, CLI_PRIV_USER, CLI_MODE_ANY,
+                         "Enter calc menu");
+  (void)cli_add_command(&s_cli, calc, "arith", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY,
+                        "Enter arithmetic submenu");
+  session_start();
+
+  type("calc\r");
+  out_clear();
+  type("help\r");
+  ASSERT_OUT("  arith ");
+  ASSERT_NOT_OUT("  led");
+  ASSERT_NOT_OUT("  show");
+  ASSERT_NOT_OUT("  reboot");
+  ASSERT_NOT_OUT("  calc ");
+  ASSERT_NOT_OUT("  quit");
+#if CLI_SUBMENU_LISTS_BUILTINS
+  ASSERT_OUT("  exit ");
+  ASSERT_OUT("  help ");
+#else
+  ASSERT_NOT_OUT("  exit");
+  ASSERT_NOT_OUT("  help");
+#endif
+  out_clear();
+  type("led on\r");
+  ASSERT_OUT("% Unknown command: led");
+  type("exit\r");
+  ASSERT_EQ(s_cli.context, CLI_CMD_ROOT);
+  out_clear();
+  type("help\r");
+  ASSERT_OUT("  exit ");
+  ASSERT_OUT("  quit ");
+  ASSERT_OUT("  led");
   TEST_END();
 }
 
@@ -5739,7 +6080,7 @@ int main(void) {
   printf("\n--- round 3 ---\n");
   RUN_SUITE(test_restart_keeps_line_ending);
   RUN_SUITE(test_help_after_arguments);
-  RUN_SUITE(test_submenu_offers_root_commands);
+  RUN_SUITE(test_submenu_offers_only_its_commands);
   RUN_SUITE(test_start_begins_fresh_session);
   RUN_SUITE(test_set_mode_restores_privilege);
   RUN_SUITE(test_rx_budget_per_tick);
@@ -5908,6 +6249,13 @@ int main(void) {
   RUN_SUITE(test_history_index_recall);
 #endif
   RUN_SUITE(test_submenu_hides_shadowed_root_command);
+  RUN_SUITE(test_builtin_registration);
+  RUN_SUITE(test_top_level_unchanged);
+  RUN_SUITE(test_submenu_takes_builtin_keywords);
+  RUN_SUITE(test_enable_submenu_hides_top_level);
+  RUN_SUITE(test_builtin_submenu_navigation);
+  RUN_SUITE(test_exec_runs_at_current_level);
+  RUN_SUITE(test_embedded_demo_registration);
   RUN_SUITE(test_inline_help_errors);
   RUN_SUITE(test_flush_and_restart_deliver_partial_lines);
   RUN_SUITE(test_navigation_depth_limit_messages);

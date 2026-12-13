@@ -354,6 +354,16 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(fuzz_cli_engine PRIVATE ${PLATFORM_LIBS})
     add_test(NAME cli_engine_fuzz COMMAND fuzz_cli_engine)
 
+    # The same two with CLI_SUBMENU_LISTS_BUILTINS=0: a submenu lists only its own commands.
+    foreach(_t test_cli_engine fuzz_cli_engine)
+        add_executable(${_t}_own_only tests/${_t}.c ${CLI_SOURCES})
+        target_include_directories(${_t}_own_only PRIVATE cli)
+        target_link_libraries(${_t}_own_only PRIVATE ${PLATFORM_LIBS})
+        target_compile_definitions(${_t}_own_only PRIVATE CLI_SUBMENU_LISTS_BUILTINS=0)
+    endforeach()
+    add_test(NAME cli_engine_own_only COMMAND test_cli_engine_own_only)
+    add_test(NAME cli_engine_fuzz_own_only COMMAND fuzz_cli_engine_own_only)
+
     # Telnet transport (libs/cli_transport_telnet over OpenTelnet) on a fake connection.
     if(CLI_HAS_OPENTELNET)
         add_executable(test_cli_transport_telnet
@@ -469,7 +479,7 @@ endif()
 if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
     set(CLI_LTO_TARGETS)
     foreach(_t cli_shared test_cli_args_parse test_cli_engine fuzz_cli_engine
-               test_cli_transport_telnet
+               test_cli_engine_own_only fuzz_cli_engine_own_only test_cli_transport_telnet
                cli_server_telnet cli_server_tcp cli_server_serial cli_server_pipe
                cli_server_unix_socket)
         if(TARGET ${_t})

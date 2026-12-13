@@ -285,9 +285,11 @@ static void session_setup(bool ansi) {
 
   cli_init(&s_cli, "rtr", &tp, &pf, s_pool, FUZZ_POOL_SIZE);
   (void)cli_add_builtin_cmds(&s_cli);
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "echo", cmd_echo, CLI_PRIV_USER, CLI_MODE_ANY,
+  /* Built-ins: run inside 'sub' and 'calc' too, and by 'nest' there. */
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "echo", cmd_echo, CLI_PRIV_USER, CLI_MODE_ANY,
                         "Echo");
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "ask", cmd_ask, CLI_PRIV_USER, CLI_MODE_ANY, "Ask");
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "ask", cmd_ask, CLI_PRIV_USER, CLI_MODE_ANY,
+                        "Ask");
   (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "multi", cmd_multi, CLI_PRIV_USER, CLI_MODE_ANY,
                         "Mixed output");
   h = cli_add_command(&s_cli, CLI_CMD_ROOT, "show", NULL, CLI_PRIV_USER, CLI_MODE_ANY, "Show");
@@ -304,16 +306,19 @@ static void session_setup(bool ansi) {
 #endif
   (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "alpine", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY,
                         "B");
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "nest", cmd_nest, CLI_PRIV_USER, CLI_MODE_ANY,
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "nest", cmd_nest, CLI_PRIV_USER, CLI_MODE_ANY,
                         "Nested commands");
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "restart", cmd_restart, CLI_PRIV_USER,
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "restart", cmd_restart, CLI_PRIV_USER,
                         CLI_MODE_ANY, "");
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "reauth", cmd_reauth, CLI_PRIV_USER, CLI_MODE_ANY,
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "reauth", cmd_reauth, CLI_PRIV_USER,
+                        CLI_MODE_ANY, "");
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "rmsub", cmd_rmsub, CLI_PRIV_USER, CLI_MODE_ANY,
                         "");
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "rmsub", cmd_rmsub, CLI_PRIV_USER, CLI_MODE_ANY,
-                        "");
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "addsub", cmd_addsub, CLI_PRIV_USER, CLI_MODE_ANY,
-                        "");
+  (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "addsub", cmd_addsub, CLI_PRIV_USER,
+                        CLI_MODE_ANY, "");
+  h = cli_add_command(&s_cli, CLI_CMD_BUILTIN, "tools", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY,
+                      "Built-in submenu");
+  (void)cli_add_command(&s_cli, h, "probe", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "Probe");
   h = cli_add_command(&s_cli, CLI_CMD_ROOT, "hid", cmd_name, CLI_PRIV_USER, CLI_MODE_ANY, "");
   cli_hide_command(&s_cli, h);
 
@@ -344,7 +349,7 @@ static const char *const s_words[] = {
     "end",     "configure", "help", "history", "usage",   "commands", "keys",     "clear",
     "cls",     "admin",   "pw",     "s3",      "|",       "include", "inc",       "grep",
     "exclude", "begin",   "count",  "\"",      "\\\"",    "\"a b\"", "x",         "1",
-    "2",       "99",      "sh",     "e",
+    "2",       "99",      "sh",     "e",       "tools",   "probe",   "to",
 };
 
 static const char *const s_keys[] = {

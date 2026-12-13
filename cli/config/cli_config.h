@@ -230,6 +230,12 @@ extern "C" {
 #define CLI_ENABLE_ALIASES 1 /**< Command alias support: 1 = enabled, 0 = omitted. */
 #endif
 
+#ifndef CLI_SUBMENU_LISTS_BUILTINS
+/**< A submenu's help, ? and Tab: 1 = its commands, then the built-ins (Cisco IOS style);
+ *   0 = only its commands, built-ins typed in full. */
+#define CLI_SUBMENU_LISTS_BUILTINS 1
+#endif
+
 #ifndef CLI_ENABLE_COMMAND_CONTEXT
 #define CLI_ENABLE_COMMAND_CONTEXT 1 /**< Commands with a context (cli_add_command_ctx()). */
 #endif

@@ -430,18 +430,18 @@ static void cli_register_commands(cli_struct_t *cli, wifi_conn_mgr_t *wifi)
   cli_cmd_handle_t h_calc;
   cli_cmd_handle_t h_arith;
 
-  cli_register_command(cli, CLI_CMD_ROOT, "exit",
+  cli_register_command(cli, CLI_CMD_BUILTIN, "exit",
                        cli_cmd_builtin_exit, CLI_PRIV_USER, CLI_MODE_ANY, "Exit Context");
   cli_register_command(cli, CLI_CMD_ROOT, "quit",
                        cli_cmd_builtin_quit, CLI_PRIV_USER, CLI_MODE_ANY, "Quit Session");
-  cli_register_command(cli, CLI_CMD_ROOT, "help",
+  cli_register_command(cli, CLI_CMD_BUILTIN, "help",
                        cli_cmd_builtin_help, CLI_PRIV_USER, CLI_MODE_ANY, "Show commands");
 #if CLI_ENABLE_HISTORY
-  cli_register_command(cli, CLI_CMD_ROOT, "history",
+  cli_register_command(cli, CLI_CMD_BUILTIN, "history",
                        cli_cmd_builtin_history, CLI_PRIV_USER, CLI_MODE_ANY, "Command history");
 #endif
-  h_clear = cli_register_command(cli, CLI_CMD_ROOT, "clear",
-                                 cli_cmd_builtin_clear_screen, CLI_PRIV_USER, CLI_MODE_ANY, "Clear screen");
+  h_clear = cli_register_command(cli, CLI_CMD_BUILTIN, "clear", cli_cmd_builtin_clear_screen,
+                                 CLI_PRIV_USER, CLI_MODE_ANY, "Clear screen");
   (void)h_clear;
 
 #if CLI_ENABLE_ALIASES
