@@ -77,6 +77,10 @@ static const char *s_cur_test = NULL;
 #define ASSERT_OUT(needle)     assert_out((needle), true, (int)__LINE__)
 #define ASSERT_NOT_OUT(needle) assert_out((needle), false, (int)__LINE__)
 
+/** Assert that a command list (help, ?) in the captured output shows / lacks command @p name. */
+#define ASSERT_LISTED(name)     assert_listed((name), true, (int)__LINE__)
+#define ASSERT_NOT_LISTED(name) assert_listed((name), false, (int)__LINE__)
+
 #define RUN_SUITE(suite)                                                                           \
   do {                                                                                             \
     int before = s_tests_fail;                                                                     \
@@ -153,25 +157,60 @@ static int out_count(const char *needle) {
   return n;
 }
 
+/** Print the captured output for a failure report, control characters made visible. */
+static void print_out(void) {
+  fputs("    output was: \"", stderr);
+  for (size_t i = 0; i < s_out_len; i++) {
+    unsigned char c = (unsigned char)s_out[i];
+    if (c == '\r') {
+      fputs("\\r", stderr);
+    } else if (c == '\n') {
+      fputs("\\n", stderr);
+    } else if (c < 0x20 || c == 0x7F) {
+      fprintf(stderr, "<%02X>", c);
+    } else {
+      fputc(c, stderr);
+    }
+  }
+  fputs("\"\n", stderr);
+}
+
 static void assert_out(const char *needle, bool want, int line) {
   bool has = (strstr(s_out, needle) != NULL);
   s_asserts++;
   if (has != want) {
-    fprintf(stderr, "  FAIL [%s] line %d: output %s \"%s\"\n    output was: \"", s_cur_test, line,
+    fprintf(stderr, "  FAIL [%s] line %d: output %s \"%s\"\n", s_cur_test, line,
             want ? "lacks" : "unexpectedly has", needle);
-    for (size_t i = 0; i < s_out_len; i++) {
-      unsigned char c = (unsigned char)s_out[i];
-      if (c == '\r') {
-        fputs("\\r", stderr);
-      } else if (c == '\n') {
-        fputs("\\n", stderr);
-      } else if (c < 0x20 || c == 0x7F) {
-        fprintf(stderr, "<%02X>", c);
-      } else {
-        fputc(c, stderr);
-      }
+    print_out();
+    s_tests_fail++;
+  }
+}
+
+/**
+ * Where a command list (help, ?) in the captured output shows command @p name: its line,
+ * "  name" followed by the help text or, without help text (CLI_ENABLE_COMMAND_HELP 0, or
+ * none registered), by the line end. NULL when it is not listed.
+ */
+static const char *listed_at(const char *name) {
+  const char *found = NULL;
+  size_t n = strlen(name);
+
+  for (const char *p = strstr(s_out, "\n  "); p != NULL && found == NULL;
+       p = strstr(&p[1], "\n  ")) {
+    if (strncmp(&p[3], name, n) == 0 && (p[3 + n] == ' ' || p[3 + n] == '\r')) {
+      found = &p[1];
     }
-    fputs("\"\n", stderr);
+  }
+  return found;
+}
+
+static void assert_listed(const char *name, bool want, int line) {
+  bool listed = (listed_at(name) != NULL);
+  s_asserts++;
+  if (listed != want) {
+    fprintf(stderr, "  FAIL [%s] line %d: \"%s\" %s\n", s_cur_test, line, name,
+            want ? "not listed" : "unexpectedly listed");
+    print_out();
     s_tests_fail++;
   }
 }
@@ -795,9 +834,9 @@ static void test_submenu_lists_reachable_commands(void) {
   type("?");
   ASSERT_OUT("showx");
   ASSERT_NOT_OUT("display");
-  ASSERT_NOT_OUT("  show ");
+  ASSERT_NOT_LISTED("show");
 #if CLI_SUBMENU_LISTS_BUILTINS && CLI_ENABLE_ALIASES
-  ASSERT_OUT("  cls "); /* the built-in 'clear', by the alias zz doesn't take */
+  ASSERT_LISTED("cls"); /* the built-in 'clear', by the alias zz doesn't take */
 #endif
   type("\x15");
   out_clear();
@@ -2171,8 +2210,8 @@ static void test_submenu_offers_only_its_commands(void) {
   ASSERT_NOT_OUT("echo");
   ASSERT_NOT_OUT("  show");
 #if CLI_SUBMENU_LISTS_BUILTINS
-  ASSERT_OUT("  exit ");
-  ASSERT_OUT("  help ");
+  ASSERT_LISTED("exit");
+  ASSERT_LISTED("help");
 #else
   ASSERT_NOT_OUT("exit");
   ASSERT_NOT_OUT("help");
@@ -5659,9 +5698,9 @@ static void test_top_level_unchanged(void) {
 
   /* One list in registration order: the built-ins, then the test commands. */
   type("help\r");
-  exit_at = strstr(s_out, "  exit ");
-  quit_at = strstr(s_out, "  quit ");
-  echo_at = strstr(s_out, "  echo ");
+  exit_at = listed_at("exit");
+  quit_at = listed_at("quit");
+  echo_at = listed_at("echo");
   ASSERT_TRUE(exit_at != NULL && quit_at != NULL && echo_at != NULL);
   ASSERT_TRUE(exit_at < quit_at && quit_at < echo_at);
 
@@ -5762,8 +5801,8 @@ static void test_exec_commands_in_privileged_exec(void) {
   ASSERT_EQ(s_cli.nav_depth, 1);
   out_clear();
   type("?");
-  ASSERT_OUT("  calc ");
-  ASSERT_OUT("  disable ");
+  ASSERT_LISTED("calc");
+  ASSERT_LISTED("disable");
   type("\x15");
   type("calc\r");
   ASSERT_TRUE(s_cli.context == s_h_calc);
@@ -5803,7 +5842,7 @@ static void test_end_in_config_submode(void) {
   type("?");
   ASSERT_OUT("shutdown");
 #if CLI_SUBMENU_LISTS_BUILTINS
-  ASSERT_OUT("  end ");
+  ASSERT_LISTED("end");
 #endif
   type("\x15");
   type("end\r");
@@ -6160,19 +6199,19 @@ static void test_embedded_demo_registration(void) {
   type("calc\r");
   out_clear();
   type("help\r");
-  ASSERT_OUT("  arith ");
-  ASSERT_NOT_OUT("  led");
-  ASSERT_NOT_OUT("  show");
-  ASSERT_NOT_OUT("  reboot");
-  ASSERT_NOT_OUT("  calc ");
-  ASSERT_NOT_OUT("  quit");
-  ASSERT_NOT_OUT("  logout");
+  ASSERT_LISTED("arith");
+  ASSERT_NOT_LISTED("led");
+  ASSERT_NOT_LISTED("show");
+  ASSERT_NOT_LISTED("reboot");
+  ASSERT_NOT_LISTED("calc");
+  ASSERT_NOT_LISTED("quit");
+  ASSERT_NOT_LISTED("logout");
 #if CLI_SUBMENU_LISTS_BUILTINS
-  ASSERT_OUT("  exit ");
-  ASSERT_OUT("  help ");
+  ASSERT_LISTED("exit");
+  ASSERT_LISTED("help");
 #else
-  ASSERT_NOT_OUT("  exit");
-  ASSERT_NOT_OUT("  help");
+  ASSERT_NOT_LISTED("exit");
+  ASSERT_NOT_LISTED("help");
 #endif
   out_clear();
   type("led on\r");
@@ -6181,10 +6220,10 @@ static void test_embedded_demo_registration(void) {
   ASSERT_EQ(s_cli.context, CLI_CMD_ROOT);
   out_clear();
   type("help\r");
-  ASSERT_OUT("  exit ");
-  ASSERT_OUT("  quit ");
-  ASSERT_OUT("  logout ");
-  ASSERT_OUT("  led");
+  ASSERT_LISTED("exit");
+  ASSERT_LISTED("quit");
+  ASSERT_LISTED("logout");
+  ASSERT_LISTED("led");
   TEST_END();
 }
 

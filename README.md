@@ -568,7 +568,7 @@ cli_register_command_ctx(&s_cli, h_tx, "count", cmd_count, &s_tx,
 ```
 
 Available when `CLI_ENABLE_COMMAND_CONTEXT` is 1 (the desktop default; the embedded profile
-leaves it out, as it costs two pointers per command node).
+leaves it out).
 
 ---
 
