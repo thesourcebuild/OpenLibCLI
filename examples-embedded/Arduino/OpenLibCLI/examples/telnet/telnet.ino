@@ -63,7 +63,7 @@
  * Private Defines
  *=======================================================================================*/
 #ifndef CLI_MAX_COMMANDS
-#define CLI_MAX_COMMANDS 14 /* every command below, 'clear' and 'show wifi' included */
+#define CLI_MAX_COMMANDS 15 /* every command below, 'clear' and 'show wifi' included */
 #endif
 
 /** Uncomment exactly one: */
@@ -535,6 +535,8 @@ static void cli_register_commands(cli_struct_t *cli) {
                   CLI_MODE_ANY, "Exit");
   cli_register_command(cli, CLI_CMD_ROOT, "quit", cli_cmd_builtin_quit, CLI_PRIV_USER, CLI_MODE_ANY,
                   "Quit");
+  cli_register_command(cli, CLI_CMD_ROOT, "logout", cli_cmd_builtin_quit, CLI_PRIV_USER,
+                  CLI_MODE_ANY, "Log out");
 
   cli_register_command(cli, CLI_CMD_BUILTIN, "help", cli_cmd_builtin_help, CLI_PRIV_USER,
                   CLI_MODE_ANY, "Help");

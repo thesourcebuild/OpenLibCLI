@@ -44,9 +44,9 @@
  *=======================================================================================*/
 #ifndef CLI_MAX_COMMANDS
 #if CLI_ENABLE_TIMMING_STATS
-#define CLI_MAX_COMMANDS 14 /* every command below, 'clear' (ANSI terminals) and 'show stats' included */
+#define CLI_MAX_COMMANDS 15 /* every command below, 'clear' (ANSI terminals) and 'show stats' included */
 #else
-#define CLI_MAX_COMMANDS 13 /* every command below, 'clear' included (ANSI terminals) */
+#define CLI_MAX_COMMANDS 14 /* every command below, 'clear' included (ANSI terminals) */
 #endif
 #endif
 
@@ -364,6 +364,8 @@ static void cli_register_commands(cli_struct_t *cli) {
                   CLI_MODE_ANY, "Exit");
   cli_register_command(cli, CLI_CMD_ROOT, "quit", cli_cmd_builtin_quit, CLI_PRIV_USER, CLI_MODE_ANY,
                   "Quit");
+  cli_register_command(cli, CLI_CMD_ROOT, "logout", cli_cmd_builtin_quit, CLI_PRIV_USER,
+                  CLI_MODE_ANY, "Log out");
 
   cli_register_command(cli, CLI_CMD_BUILTIN, "help", cli_cmd_builtin_help, CLI_PRIV_USER,
                   CLI_MODE_ANY, "Help");

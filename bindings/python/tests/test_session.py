@@ -318,6 +318,46 @@ def test_enable_cb_and_mode_change_cb(setup):
     assert modes and modes[-1][0] == cli.MODE_ENABLE
 
 
+def test_command_log_cb_and_username(setup):
+    session, transport = setup
+    session.cli_add_builtin_commands()
+    assert session.cli_add_user("alice", "pw", cli.PRIV_USER) == cli.CLI_OK
+    session.cli_require_authorization(True)
+    session.cli_add_command(cli.CLI_CMD_ROOT, "probe", lambda s, c, n, a: cli.CLI_OK)
+    logged = []
+    session.cli_set_command_log_cb(
+        lambda s, mode, argv, rc: logged.append((s.cli_get_username(), mode, argv, rc)))
+    started(session, transport)
+    assert session.cli_get_username() == ""
+
+    run(session, transport, "alice\rpw\rprobe \"a b\"\rbogus\r")
+    assert session.cli_get_username() == "alice"
+    assert logged == [("alice", cli.MODE_EXEC, ["probe", "a b"], cli.CLI_OK),
+                      ("alice", cli.MODE_EXEC, ["bogus"], cli.CLI_ERR)]
+
+    session.cli_set_command_log_cb(None)
+    run(session, transport, "probe\r")
+    assert len(logged) == 2
+
+
+def test_callbacks_cleared_with_none(setup):
+    session, transport = setup
+    session.cli_add_builtin_commands()
+    modes = []
+    session.cli_set_mode_change_cb(lambda s, mode, priv: modes.append(mode))
+    for name in ("cli_set_enable_cb", "cli_set_exit_cb", "cli_set_quit_cb",
+                 "cli_set_mode_change_cb", "cli_set_command_log_cb", "cli_set_time_source",
+                 "cli_set_periodic_cb", "cli_set_authorization_cb", "cli_set_print_transport_cb",
+                 "cli_set_print_cb"):
+        getattr(session, name)(None)
+    session.cli_set_idle_timeout_cb(5, None)
+    started(session, transport)
+
+    run(session, transport, "enable\r")
+    assert session.cli_get_mode() == cli.MODE_ENABLE
+    assert modes == []
+
+
 def test_enable_cb_exception_refuses_and_is_raised(setup):
     session, transport = setup
     session.cli_add_builtin_commands()

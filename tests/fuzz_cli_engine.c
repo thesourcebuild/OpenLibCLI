@@ -267,6 +267,23 @@ static int8_t cmd_rmsub(cli_struct_t *cli, const char *cmd, cli_argc_t argc, con
   return CLI_OK;
 }
 
+#if CLI_ENABLE_COMMAND_LOG
+/* Each typed command: sometimes a partial line, or a command of its own, after its output. */
+static void log_command(cli_struct_t *cli, cli_mode_t mode, cli_argc_t argc, const char *argv[],
+                        int8_t rc) {
+  uint32_t r = below(3);
+
+  (void)mode;
+  if (r == 0U) {
+    cli_print(cli, "log:%s/%d rc=%d", argv[0], (int)argc, (int)rc);
+  } else if (r == 1U) {
+    (void)cli_exec(cli, "echo logged");
+  } else {
+    /* Nothing printed. */
+  }
+}
+#endif
+
 /*=======================================================================================
  * Session Setup and Random Input
  *=======================================================================================*/
@@ -332,6 +349,9 @@ static void session_setup(bool ansi) {
 #endif
   cli_set_quit_policy(&s_cli, (cli_quit_policy_enum_t)below(3));
   cli_set_exit_root_policy(&s_cli, (cli_exit_root_policy_enum_t)below(3));
+#if CLI_ENABLE_COMMAND_LOG
+  cli_set_command_log_cb(&s_cli, (below(2) != 0U) ? log_command : NULL);
+#endif
 #if CLI_ENABLE_IDLE_TIMEOUT
   cli_set_idle_timeout(&s_cli, (below(2) != 0U) ? 0U : 50U);
 #endif
@@ -353,11 +373,13 @@ static const char *const s_words[] = {
 };
 
 static const char *const s_keys[] = {
-    "\r",       "\n",      "\r\n",     "\t",      "?",       "\x7f",    "\x08",    "\x01",
-    "\x02",     "\x04",    "\x05",     "\x06",    "\x0b",    "\x0c",    "\x0e",    "\x10",
-    "\x15",     "\x17",    "\x1b[A",   "\x1b[B",  "\x1b[C",  "\x1b[D",  "\x1b[H",  "\x1b[F",
-    "\x1b[3~",  "\x1b[1~", "\x1b[4~",  "\x1bOA",  "\x1bOB",  "\x1bOH",  "\x1b",    "\x1b[",
-    "\x1bO",    "\x1b[1;5C", "\x1b[200~", "\x1b[?25h", " ",   "  ",      "\x03",
+    "\r",      "\n",        "\r\n",      "\t",        "?",      "\x7f",   "\x08",   "\x01",
+    "\x02",    "\x04",      "\x05",      "\x06",      "\x0b",   "\x0c",   "\x0e",   "\x10",
+    "\x15",    "\x17",      "\x1b[A",    "\x1b[B",    "\x1b[C", "\x1b[D", "\x1b[H", "\x1b[F",
+    "\x1b[3~", "\x1b[1~",   "\x1b[4~",   "\x1bOA",    "\x1bOB", "\x1bOH", "\x1b",   "\x1b[",
+    "\x1bO",   "\x1b[1;5C", "\x1b[200~", "\x1b[?25h", " ",      "  ",     "\x03",   "\x1a",
+    "\033b",   "\033F",     "\033d",     "\033C",     "\033l",  "\033U",  "\x18",   "\x14",
+    "\x12",    "\x16",      "\033q",     "\033Q",
 };
 
 static void queue(const char *s, size_t n) {

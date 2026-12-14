@@ -381,6 +381,8 @@ static void cli_register_commands(cli_struct_t *cli) {
                   CLI_MODE_ANY, "Exit Context");
   cli_register_command(cli, CLI_CMD_ROOT, "quit", cli_cmd_builtin_quit, CLI_PRIV_USER, CLI_MODE_ANY,
                   "Quit Session");
+  cli_register_command(cli, CLI_CMD_ROOT, "logout", cli_cmd_builtin_quit, CLI_PRIV_USER,
+                  CLI_MODE_ANY, "Log out");
 	
   cli_register_command(cli, CLI_CMD_BUILTIN, "help", cli_cmd_builtin_help, CLI_PRIV_USER,
                   CLI_MODE_ANY, "Show commands");

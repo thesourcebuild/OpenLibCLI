@@ -11,6 +11,7 @@ cli_auth_state_enum_t	KEYWORD1
 cli_cmd_handle_t	KEYWORD1
 cli_cmd_handler_fn	KEYWORD1
 cli_cmd_struct_t	KEYWORD1
+cli_command_log_fn	KEYWORD1
 cli_enable_fn	KEYWORD1
 cli_exit_root_policy_enum_t	KEYWORD1
 cli_filter_enum_t	KEYWORD1
@@ -72,6 +73,7 @@ cli_get_privilege	KEYWORD2
 cli_get_session_state	KEYWORD2
 cli_get_transport_kind	KEYWORD2
 cli_get_userdata	KEYWORD2
+cli_get_username	KEYWORD2
 cli_hide_command	KEYWORD2
 cli_init	KEYWORD2
 cli_lib_init	KEYWORD2
@@ -92,6 +94,7 @@ cli_set_auth_failure_mode	KEYWORD2
 cli_set_auth_lockout_duration	KEYWORD2
 cli_set_authorization_cb	KEYWORD2
 cli_set_banner	KEYWORD2
+cli_set_command_log_cb	KEYWORD2
 cli_set_enable_privilege_cb	KEYWORD2
 cli_set_enable_secret	KEYWORD2
 cli_set_exit_cb	KEYWORD2

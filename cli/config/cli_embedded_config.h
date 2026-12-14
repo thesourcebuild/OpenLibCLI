@@ -176,13 +176,17 @@ extern "C" {
 #endif
 
 #ifndef CLI_SUBMENU_LISTS_BUILTINS
-/**< A submenu's help, ? and Tab: 1 = its commands, then the built-ins (Cisco IOS style);
+/**< A submenu's help, ? and Tab: 1 = its commands, then the built-ins;
  *   0 = only its commands, built-ins typed in full. */
 #define CLI_SUBMENU_LISTS_BUILTINS 1
 #endif
 
 #ifndef CLI_ENABLE_COMMAND_CONTEXT
 #define CLI_ENABLE_COMMAND_CONTEXT 0 /**< AVR: commands with a context omitted (2 pointers/node). */
+#endif
+
+#ifndef CLI_ENABLE_COMMAND_LOG
+#define CLI_ENABLE_COMMAND_LOG 0 /**< AVR: no command log callback (saves flash and RAM). */
 #endif
 
 /*=======================================================================================
@@ -330,13 +334,17 @@ extern "C" {
 #endif
 
 #ifndef CLI_SUBMENU_LISTS_BUILTINS
-/**< A submenu's help, ? and Tab: 1 = its commands, then the built-ins (Cisco IOS style);
+/**< A submenu's help, ? and Tab: 1 = its commands, then the built-ins;
  *   0 = only its commands, built-ins typed in full. */
 #define CLI_SUBMENU_LISTS_BUILTINS 1
 #endif
 
 #ifndef CLI_ENABLE_COMMAND_CONTEXT
 #define CLI_ENABLE_COMMAND_CONTEXT 0 /**< commands with a context (0 = omitted, 2 pointers/node). */
+#endif
+
+#ifndef CLI_ENABLE_COMMAND_LOG
+#define CLI_ENABLE_COMMAND_LOG 1 /**< typed commands reported (cli_set_command_log_cb()). */
 #endif
 
 #endif /* Non-AVR Embedded profile */

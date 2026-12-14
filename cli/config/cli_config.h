@@ -231,13 +231,17 @@ extern "C" {
 #endif
 
 #ifndef CLI_SUBMENU_LISTS_BUILTINS
-/**< A submenu's help, ? and Tab: 1 = its commands, then the built-ins (Cisco IOS style);
+/**< A submenu's help, ? and Tab: 1 = its commands, then the built-ins;
  *   0 = only its commands, built-ins typed in full. */
 #define CLI_SUBMENU_LISTS_BUILTINS 1
 #endif
 
 #ifndef CLI_ENABLE_COMMAND_CONTEXT
 #define CLI_ENABLE_COMMAND_CONTEXT 1 /**< Commands with a context (cli_add_command_ctx()). */
+#endif
+
+#ifndef CLI_ENABLE_COMMAND_LOG
+#define CLI_ENABLE_COMMAND_LOG 1 /**< Typed commands reported (cli_set_command_log_cb()). */
 #endif
 
 #ifndef CLI_ENABLE_TIME_SOURCE

@@ -294,7 +294,7 @@ class Session:
         """
         if cb is None:
             self._callback_wrappers.pop("enable", None)
-            _b.cli_set_enable_cb(self._ptr, None)
+            _b.cli_set_enable_cb(self._ptr, _b.ENABLE_FN())
             return
         if not callable(cb):
             raise TypeError("callback must be callable or None")
@@ -308,7 +308,7 @@ class Session:
         """cb(session) -> int"""
         if cb is None:
             self._callback_wrappers.pop("exit", None)
-            _b.cli_set_exit_cb(self._ptr, None)
+            _b.cli_set_exit_cb(self._ptr, _b.SESSION_CMD_FN())
             return
         if not callable(cb):
             raise TypeError("callback must be callable or None")
@@ -322,7 +322,7 @@ class Session:
         """cb(session) -> int"""
         if cb is None:
             self._callback_wrappers.pop("quit", None)
-            _b.cli_set_quit_cb(self._ptr, None)
+            _b.cli_set_quit_cb(self._ptr, _b.SESSION_CMD_FN())
             return
         if not callable(cb):
             raise TypeError("callback must be callable or None")
@@ -346,7 +346,7 @@ class Session:
         """cb(session, new_mode: int, new_priv: int) -> None"""
         if cb is None:
             self._callback_wrappers.pop("mode_change", None)
-            _b.cli_set_mode_change_cb(self._ptr, None)
+            _b.cli_set_mode_change_cb(self._ptr, _b.MODE_FN())
             return
         if not callable(cb):
             raise TypeError("callback must be callable or None")
@@ -356,13 +356,32 @@ class Session:
         self._callback_wrappers["mode_change"] = _cb
         _b.cli_set_mode_change_cb(self._ptr, _cb)
 
+    def cli_set_command_log_cb(self, cb: Callable | None) -> None:
+        """cb(session, mode: int, argv: list[str], rc: int) -> None, after each typed command"""
+        if cb is None:
+            self._callback_wrappers.pop("command_log", None)
+            _b.cli_set_command_log_cb(self._ptr, _b.COMMAND_LOG_FN())
+            return
+        if not callable(cb):
+            raise TypeError("callback must be callable or None")
+        @_b.COMMAND_LOG_FN
+        def _cb(cli_ptr, mode, argc, argv_c, rc):
+            argv_list = [_from_c(argv_c[i]) for i in range(argc)]
+            self._guard(None, cb, self, mode, argv_list, rc)
+        self._callback_wrappers["command_log"] = _cb
+        _b.cli_set_command_log_cb(self._ptr, _cb)
+
+    def cli_get_username(self) -> str:
+        """The user logged in on this session, "" when nobody is."""
+        return _from_c(_b.cli_get_username(self._ptr))
+
     def cli_set_mode_name(self, mode: int, name: str) -> int:
         return _b.cli_set_mode_name(self._ptr, mode, _to_c(name))
 
     def cli_set_time_source(self, fn: Callable | None, ctx: Any = None) -> None:
         if fn is None:
             self._callback_wrappers.pop("time_source", None)
-            _b.cli_set_time_source(self._ptr, None, 0)
+            _b.cli_set_time_source(self._ptr, _b.TIME_FN(), None)
             return
         if not callable(fn):
             raise TypeError("time source function must be callable or None")
@@ -378,7 +397,7 @@ class Session:
     def cli_set_idle_timeout_cb(self, seconds: int, cb: Callable | None) -> None:
         if cb is None:
             self._callback_wrappers.pop("idle_timeout", None)
-            _b.cli_set_idle_timeout_cb(self._ptr, seconds, None)
+            _b.cli_set_idle_timeout_cb(self._ptr, seconds, _b.IDLE_TIMEOUT_FN())
             return
         if not callable(cb):
             raise TypeError("callback must be callable or None")
@@ -394,7 +413,7 @@ class Session:
     def cli_set_periodic_cb(self, cb: Callable | None) -> None:
         if cb is None:
             self._callback_wrappers.pop("periodic", None)
-            _b.cli_set_periodic_cb(self._ptr, None)
+            _b.cli_set_periodic_cb(self._ptr, _b.PERIODIC_FN())
             return
         if not callable(cb):
             raise TypeError("callback must be callable or None")
@@ -433,7 +452,7 @@ class Session:
         """
         if cb is None:
             self._callback_wrappers.pop("authorization", None)
-            _b.cli_set_authorization_cb(self._ptr, None)
+            _b.cli_set_authorization_cb(self._ptr, _b.AUTH_FN())
             return
         if not callable(cb):
             raise TypeError("callback must be callable or None")
@@ -561,7 +580,7 @@ class Session:
     def cli_set_print_transport_cb(self, cb: Callable | None) -> None:
         if cb is None:
             self._callback_wrappers.pop("print_transport", None)
-            _b.cli_set_print_transport_cb(self._ptr, None)
+            _b.cli_set_print_transport_cb(self._ptr, _b.PRINT_TRANSPORT_FN())
             return
         if not callable(cb):
             raise TypeError("callback must be callable or None")
@@ -575,7 +594,7 @@ class Session:
         """cb(session, text: str, kind: int) -> None"""
         if cb is None:
             self._callback_wrappers.pop("print", None)
-            _b.cli_set_print_cb(self._ptr, None)
+            _b.cli_set_print_cb(self._ptr, _b.PRINT_FN())
             return
         if not callable(cb):
             raise TypeError("callback must be callable or None")

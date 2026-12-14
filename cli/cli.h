@@ -111,12 +111,17 @@ extern "C" {
 // #pragma message("cli_config: config/cli_config.h (legacy fallback)")
 #endif
 
-/* An application's own config header from before 0.10.0 lacks this option. */
+/* An application's own config header from before 0.9.2 lacks this option. */
 #ifndef CLI_SUBMENU_LISTS_BUILTINS
 #define CLI_SUBMENU_LISTS_BUILTINS 1
 #endif
 #if (CLI_SUBMENU_LISTS_BUILTINS != 0) && (CLI_SUBMENU_LISTS_BUILTINS != 1)
 #error "CLI_SUBMENU_LISTS_BUILTINS must be 0 or 1"
+#endif
+
+/* An older application config header lacks this option: no command log, as before. */
+#ifndef CLI_ENABLE_COMMAND_LOG
+#define CLI_ENABLE_COMMAND_LOG 0
 #endif
 
 #if defined(__AVR__) || defined(ARDUINO_ARCH_AVR)
@@ -496,6 +501,24 @@ typedef int8_t (*cli_enable_fn)(cli_struct_t *cli, const char *username, const c
  */
 typedef void (*cli_mode_fn)(cli_struct_t *cli, cli_mode_t new_mode, cli_priv_t new_priv);
 
+#if CLI_ENABLE_COMMAND_LOG
+/**
+ * @brief Command log callback (@c cli_set_command_log_cb()).
+ *
+ * Called after each command the user typed has run. The user is @c cli_get_username(); the
+ * time comes from the application's clock.
+ *
+ * @param[in] cli   The CLI session the command ran in.
+ * @param[in] mode  Mode the command was typed in.
+ * @param[in] argc  Number of words (at least 1).
+ * @param[in] argv  The words typed, quotes removed; a pipe filter is not included.
+ * @param[in] rc    What the command returned; @c CLI_ERR for an unknown command,
+ *                  @c CLI_ERR_AMBIG for an ambiguous one.
+ */
+typedef void (*cli_command_log_fn)(cli_struct_t *cli, cli_mode_t mode, cli_argc_t argc,
+                                   const char *argv[], int8_t rc);
+#endif
+
 /**
  * @brief Monotonic time source callback for idle-timeout handling.
  *
@@ -828,6 +851,9 @@ struct cli_s {
   cli_mode_fn on_mode_change;     /**< Called after every mode/privilege transition. */
   cli_session_cmd_fn on_exit_cmd; /**< Hook called before the built-in @c exit handler. */
   cli_session_cmd_fn on_quit_cmd; /**< Hook called before the built-in @c quit handler. */
+#if CLI_ENABLE_COMMAND_LOG
+  cli_command_log_fn command_log_cb; /**< Called after each typed command has run. */
+#endif
 
   /* --- authentication
    * -------------------------------------------------------------- */
@@ -1259,6 +1285,31 @@ OPENLIBCLI_API cli_transport_kind_enum_t cli_get_transport_kind(const cli_struct
  * @param[in] fn   Callback invoked after every successful transition.
  */
 OPENLIBCLI_API void cli_set_mode_change_cb(cli_struct_t *cli, cli_mode_fn fn);
+
+#if CLI_ENABLE_COMMAND_LOG
+/**
+ * @brief Register a callback told of each command the user typed, after it ran: a
+ *        configuration change log, an audit trail, a notification.
+ *
+ * Each command the user types, unknown and failed ones included. Not called for lines that
+ * are not run (a syntax error, a filter alone), for keys (Ctrl-D, the @c end of Ctrl-Z) nor
+ * for @c cli_exec(). What the callback prints follows the command's output, unfiltered.
+ *
+ * @param[in] cli  Active CLI session.
+ * @param[in] fn   Callback, or @c NULL to stop.
+ */
+OPENLIBCLI_API void cli_set_command_log_cb(cli_struct_t *cli, cli_command_log_fn fn);
+#endif
+
+/**
+ * @brief Get the user logged in on this session.
+ *
+ * @param[in] cli  Session to query.
+ *
+ * @return The username, or "" when nobody is logged in (no login asked for, a login not
+ *         finished, @c CLI_ENABLE_AUTH off, @p cli @c NULL).
+ */
+OPENLIBCLI_API const char *cli_get_username(const cli_struct_t *cli);
 
 /**
  * @brief Assign a display name for a mode (shown inside the prompt brackets).
@@ -2060,9 +2111,9 @@ OPENLIBCLI_API int cli_sscanf(const char *str, const char *fmt, void *out);
  *
  * Built-ins (@c CLI_CMD_BUILTIN, every level): @c exit, @c end, @c help, @c history (if
  * enabled), @c clear / @c cls (ANSI terminals; the alias needs @c CLI_ENABLE_ALIASES) and
- * @c usage (with @c commands and @c keys). Top-level commands: @c quit, @c enable,
- * @c disable and @c configure. They take up to 12 pool entries; the longest name,
- * @c configure, needs @c CLI_MAX_NAME_LEN of at least 10.
+ * @c usage (with @c commands and @c keys). Top-level commands: @c quit, @c logout (the same
+ * as @c quit), @c enable, @c disable and @c configure. They take up to 13 pool entries; the
+ * longest name, @c configure, needs @c CLI_MAX_NAME_LEN of at least 10.
  *
  * @param[in] cli  Pointer to an initialised CLI instance.
  *

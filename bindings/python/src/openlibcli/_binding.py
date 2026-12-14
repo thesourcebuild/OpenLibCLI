@@ -161,6 +161,15 @@ MODE_FN = ctypes.CFUNCTYPE(
     ctypes.c_uint8,  # new_priv
 )
 
+COMMAND_LOG_FN = ctypes.CFUNCTYPE(
+    None,
+    ctypes.c_void_p,  # cli_t*
+    ctypes.c_int,  # mode typed in
+    ctypes.c_int,  # argc
+    ctypes.POINTER(ctypes.c_char_p),  # argv[]
+    ctypes.c_int8,  # rc
+)
+
 TIME_FN = ctypes.CFUNCTYPE(
     ctypes.c_uint32,
     ctypes.c_void_p,  # ctx
@@ -238,6 +247,8 @@ cli_set_userdata: Callable = _fn("cli_set_userdata", None, ctypes.c_void_p, ctyp
 cli_get_userdata: Callable = _fn("cli_get_userdata", ctypes.c_void_p, ctypes.c_void_p)
 cli_get_transport_kind: Callable = _fn("cli_get_transport_kind", ctypes.c_int, ctypes.c_void_p)
 cli_set_mode_change_cb: Callable = _fn("cli_set_mode_change_cb", None, ctypes.c_void_p, MODE_FN)
+cli_set_command_log_cb: Callable = _fn("cli_set_command_log_cb", None, ctypes.c_void_p, COMMAND_LOG_FN)
+cli_get_username: Callable = _fn("cli_get_username", ctypes.c_char_p, ctypes.c_void_p)
 cli_set_mode_name: Callable = _fn("cli_set_mode_name", ctypes.c_int8, ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p)
 cli_set_time_source: Callable = _fn("cli_set_time_source", None, ctypes.c_void_p, TIME_FN, ctypes.c_void_p)
 cli_set_idle_timeout: Callable = _fn("cli_set_idle_timeout", None, ctypes.c_void_p, ctypes.c_uint32)

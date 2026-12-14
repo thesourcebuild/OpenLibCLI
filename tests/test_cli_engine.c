@@ -1214,7 +1214,7 @@ static void test_pipe_filters(void) {
   s_transport_lines = 0;
   cli_set_print_transport_cb(&s_cli, capture_line);
   type("usage keys | count\r");
-  ASSERT_STR_EQ(s_last_line, "Count: 8");
+  ASSERT_STR_EQ(s_last_line, "Count: 16");
   cli_set_print_transport_cb(&s_cli, NULL);
 #endif
   TEST_END();
@@ -2191,7 +2191,7 @@ static void test_submenu_offers_only_its_commands(void) {
   type("show version\r");
   ASSERT_OUT("% Unknown command: show");
   out_clear();
-  type("quit\r"); /* top-level only, as on Cisco IOS */
+  type("quit\r"); /* top-level only */
   ASSERT_OUT("% Unknown command: quit");
   ASSERT_EQ(cli_get_session_state(&s_cli), CLI_SESSION_RUN);
 
@@ -3171,8 +3171,7 @@ static void test_restart_keeps_command_output(void) {
   TEST_END();
 }
 
-static int8_t cmd_logout(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
-                         const char *argv[]) {
+static int8_t cmd_leave(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]) {
   (void)cli;
   (void)cmd;
   (void)argc;
@@ -3183,11 +3182,10 @@ static int8_t cmd_logout(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
 static void test_exec_quit_ends_session(void) {
   TEST_START("exec_quit_ends_session");
   session_new();
-  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "logout", cmd_logout, CLI_PRIV_USER, CLI_MODE_ANY,
-                        "");
+  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "leave", cmd_leave, CLI_PRIV_USER, CLI_MODE_ANY, "");
   session_start();
 
-  ASSERT_EQ(cli_exec(&s_cli, "logout"), CLI_ERR_QUIT);
+  ASSERT_EQ(cli_exec(&s_cli, "leave"), CLI_ERR_QUIT);
   ASSERT_EQ(cli_get_session_state(&s_cli), CLI_SESSION_STOP);
   ASSERT_NOT_OUT("rtr> ");
   ASSERT_EQ(cli_session_engine(&s_cli), CLI_ERR_QUIT);
@@ -3736,6 +3734,93 @@ static void test_editor_follows_line_wrap(void) {
   ASSERT_ROW(0, "rtr> echo abcdefghij");
   ASSERT_ROW(1, "klmnopqrstuvw");
   ASSERT_ROW(2, "ARGS [abcdefghijklmn");
+  TEST_END();
+}
+
+static void test_edit_keys_follow_line_wrap(void) {
+  TEST_START("edit_keys_follow_line_wrap");
+  session_new();
+  cli_set_terminal_width(&s_cli, VT_WIDTH);
+  out_clear();
+  vt_reset();
+  cli_start(&s_cli);
+  (void)run();
+
+  /* "rtr> " and 33 characters: two rows. */
+  type("echo one twothreefourfivesixseven");
+  vt_update();
+  ASSERT_ROW(0, "rtr> echo one twothr");
+  ASSERT_ROW(1, "eefourfivesixseven");
+
+  /* Esc D from the first row clears the second. */
+  type("\033b\033d");
+  vt_update();
+  ASSERT_STR_EQ(s_cli.input, "echo one ");
+  ASSERT_ROW(0, "rtr> echo one");
+  ASSERT_ROW(1, "");
+  ASSERT_EQ(s_vt_row, 0);
+  ASSERT_EQ(s_vt_col, 14);
+
+  /* Ctrl-U pulls the rest back across the rows. */
+  type("twothreefourfivesixseven\033b\x15");
+  vt_update();
+  ASSERT_STR_EQ(s_cli.input, "twothreefourfivesixseven");
+  ASSERT_ROW(0, "rtr> twothreefourfiv");
+  ASSERT_ROW(1, "esixseven");
+  ASSERT_EQ(s_vt_row, 0);
+  ASSERT_EQ(s_vt_col, 5);
+
+  /* Esc U across the row boundary leaves the cursor after the word. */
+  type("\033u");
+  vt_update();
+  ASSERT_ROW(0, "rtr> TWOTHREEFOURFIV");
+  ASSERT_ROW(1, "ESIXSEVEN");
+  ASSERT_EQ(s_vt_row, 1);
+  ASSERT_EQ(s_vt_col, 9);
+
+  /* A case change that ends at the end of a row: the cursor moves to the next one. */
+  type("\x01\033l\x01");
+  for (int i = 0; i < 15; i++) {
+    type("\033c");
+  }
+  vt_update();
+  ASSERT_ROW(0, "rtr> TWOTHREEFOURFIV");
+  ASSERT_ROW(1, "esixseven");
+  ASSERT_EQ(s_vt_row, 1);
+  ASSERT_EQ(s_vt_col, 0);
+  type("X");
+  vt_update();
+  ASSERT_ROW(1, "Xesixseven");
+
+  /* Ctrl-T across the row boundary, then one that ends at the end of a row. */
+  type("\x02\x14");
+  vt_update();
+  ASSERT_STR_EQ(s_cli.input, "TWOTHREEFOURFIXVesixseven");
+  ASSERT_ROW(0, "rtr> TWOTHREEFOURFIX");
+  ASSERT_ROW(1, "Vesixseven");
+  ASSERT_EQ(s_vt_row, 1);
+  ASSERT_EQ(s_vt_col, 1);
+  type("\x01");
+  for (int i = 0; i < 14; i++) {
+    type("\x06");
+  }
+  type("\x14");
+  vt_update();
+  ASSERT_ROW(0, "rtr> TWOTHREEFOURFXI");
+  ASSERT_ROW(1, "Vesixseven");
+  ASSERT_EQ(s_vt_row, 1);
+  ASSERT_EQ(s_vt_col, 0);
+  type("Y");
+  vt_update();
+  ASSERT_ROW(1, "YVesixseven");
+
+  /* Ctrl-R from the first row: the line again below its last row, the cursor where it was. */
+  type("\x01\x12");
+  vt_update();
+  ASSERT_ROW(2, "rtr> TWOTHREEFOURFXI");
+  ASSERT_ROW(3, "YVesixseven");
+  ASSERT_EQ(s_vt_row, 2);
+  ASSERT_EQ(s_vt_col, 5);
   TEST_END();
 }
 
@@ -4460,7 +4545,7 @@ static void test_tab_word_boundaries(void) {
   type("\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D"); /* cursor after "sh" */
   type("\t");
   ASSERT_STR_EQ(s_cli.input, "show|count");
-  type("\x15");
+  type("\x05\x15");
 #endif
 
   /* Inside an open quote there is no word to complete: the cursor stays. */
@@ -4470,7 +4555,7 @@ static void test_tab_word_boundaries(void) {
   type("\t");
   ASSERT_EQ(s_cli.cursor, before);
   ASSERT_STR_EQ(s_cli.input, "echo \"abc def\"");
-  type("\x15");
+  type("\x05\x15");
 
   /* A completion that does not fit is not made at all. */
   memset(line, ' ', CLI_MAX_INPUT_LEN - 4);
@@ -4607,6 +4692,10 @@ static void test_null_safety(void) {
   ASSERT_EQ(cli_add_user(&s_cli, NULL, "pw", 0), CLI_ERR);
   ASSERT_EQ(cli_add_user(&s_cli, "", "pw", 0), CLI_ERR);
   cli_init(NULL, "x", NULL, NULL, s_pool, TEST_POOL_SIZE);
+  ASSERT_STR_EQ(cli_get_username(NULL), "");
+#if CLI_ENABLE_COMMAND_LOG
+  cli_set_command_log_cb(NULL, NULL);
+#endif
 
   /* The built-in handlers are public: without a session they report an error. */
   {
@@ -4781,6 +4870,114 @@ static void test_line_editing_mid_line(void) {
   TEST_END();
 }
 
+static void test_line_editing_word_keys(void) {
+  TEST_START("line_editing_word_keys");
+  session_new();
+  session_start();
+
+  /* Esc B / Esc F: word left / right, across spaces; either case. */
+  type("echo one  two three");
+  type("\033b");
+  ASSERT_EQ(s_cli.cursor, 14);
+  type("\033B\033b");
+  ASSERT_EQ(s_cli.cursor, 5);
+  type("\033f");
+  ASSERT_EQ(s_cli.cursor, 8);
+  type("\033F");
+  ASSERT_EQ(s_cli.cursor, 13);
+
+  /* Esc C: the character at the cursor; Esc U / Esc L: to the end of the word. */
+  type("\033C\033c");
+  ASSERT_STR_EQ(s_cli.input, "echo one  two Three");
+  ASSERT_EQ(s_cli.cursor, 15);
+  type("\033u");
+  ASSERT_STR_EQ(s_cli.input, "echo one  two THREE");
+  ASSERT_EQ(s_cli.cursor, 19);
+  type("\033c"); /* nothing at the end */
+  ASSERT_EQ(s_cli.cursor, 19);
+  type("\033b\033L");
+  ASSERT_STR_EQ(s_cli.input, "echo one  two three");
+  ASSERT_EQ(s_cli.cursor, 19);
+  ASSERT_SCREEN("rtr> ", "rtr> ");
+
+  /* Esc D: to the end of the word, from the middle of the line. */
+  type("\x01\033f\033d");
+  ASSERT_STR_EQ(s_cli.input, "echo  two three");
+  ASSERT_EQ(s_cli.cursor, 4);
+  type("\x05\033D"); /* nothing at the end */
+  ASSERT_STR_EQ(s_cli.input, "echo  two three");
+  ASSERT_SCREEN("rtr> ", "rtr> ");
+
+  /* Ctrl-U: from the cursor to the start of the line. */
+  type("\033b\033b\x15");
+  ASSERT_STR_EQ(s_cli.input, "two three");
+  ASSERT_EQ(s_cli.cursor, 0);
+  type("\x15"); /* nothing before the cursor */
+  ASSERT_STR_EQ(s_cli.input, "two three");
+  ASSERT_SCREEN("rtr> ", "rtr> ");
+
+  /* Other keys after Esc are typed as before. */
+  type("\033x");
+  ASSERT_STR_EQ(s_cli.input, "xtwo three");
+
+  out_clear();
+  type("\001echo \r");
+  ASSERT_OUT("ARGS [xtwo] [three]");
+  TEST_END();
+}
+
+static void test_line_editing_swap_quote_keys(void) {
+  TEST_START("line_editing_swap_quote_keys");
+  session_new();
+  session_start();
+
+  /* Ctrl-T: the characters before and at the cursor, or the last two at the end; the cursor
+   * moves past them. */
+  type("echo abcd\x02\x02\x14");
+  ASSERT_STR_EQ(s_cli.input, "echo acbd");
+  ASSERT_EQ(s_cli.cursor, 8);
+  type("\x05\x14");
+  ASSERT_STR_EQ(s_cli.input, "echo acdb");
+  ASSERT_EQ(s_cli.cursor, 9);
+  ASSERT_SCREEN("rtr> ", "rtr> ");
+  type("\x01\x14"); /* nothing before the cursor */
+  ASSERT_STR_EQ(s_cli.input, "echo acdb");
+  ASSERT_EQ(s_cli.cursor, 0);
+
+  /* Ctrl-X: as Ctrl-U. */
+  type("\x06\x06\x06\x06\x06\x18");
+  ASSERT_STR_EQ(s_cli.input, "acdb");
+  ASSERT_EQ(s_cli.cursor, 0);
+  ASSERT_SCREEN("rtr> ", "rtr> ");
+
+  /* Ctrl-V and Esc Q: a '?' is typed instead of showing help. */
+  out_clear();
+  type("echo \x05 x\x16?y\033Q?\033q z");
+  ASSERT_STR_EQ(s_cli.input, "echo acdb x?y? z");
+  ASSERT_SCREEN("rtr> ", "rtr> ");
+
+  /* Any other key after them acts as usual. */
+  out_clear();
+  type("\x16\x1b[D");
+  ASSERT_EQ(s_cli.cursor, 15);
+  type("\x16\x02\x16\x04");
+  ASSERT_STR_EQ(s_cli.input, "echo acdb x?y?z");
+  ASSERT_EQ(s_cli.cursor, 14);
+  ASSERT_SCREEN("rtr> ", "rtr> echo acdb x?y? z");
+
+  /* Ctrl-R: the line again on a new row, the cursor where it was. */
+  out_clear();
+  type("\x12");
+  ASSERT(strncmp(s_out, "\r\n", 2) == 0);
+  ASSERT_SCREEN("rtr> ", "");
+  ASSERT_EQ(s_cli.cursor, 14);
+
+  out_clear();
+  type("\r");
+  ASSERT_OUT("ARGS [acdb] [x?y?z]");
+  TEST_END();
+}
+
 #if CLI_ENABLE_HISTORY
 static void test_history_keys(void) {
   TEST_START("history_keys");
@@ -4841,7 +5038,7 @@ static void test_escape_sequences(void) {
   type("\x1b[\x01"); /* control byte inside CSI: the sequence ends, Ctrl-A acts */
   ASSERT_EQ(s_cli.cursor, 0);
   out_clear();
-  type("\x15" "echo z\x1b[\r"); /* Enter inside a sequence submits the line */
+  type("\005\025echo z\033[\r"); /* Enter inside a sequence submits the line */
   ASSERT_OUT("ARGS [z]");
   TEST_END();
 }
@@ -4860,6 +5057,14 @@ static void test_login_line_editing(void) {
   type("\x15");
   ASSERT_STR_EQ(s_cli.input, "");
   ASSERT_SCREEN("Username: ", "Username: ");
+  type("\033b\x1a"); /* Esc B and Ctrl-Z: neither is typed */
+  ASSERT_STR_EQ(s_cli.input, "");
+  type("ab\x18"); /* Ctrl-X as Ctrl-U */
+  ASSERT_STR_EQ(s_cli.input, "");
+  type("\033q?\x16?\x14\x12"); /* Esc Q, Ctrl-V, Ctrl-T, Ctrl-R: no keys here; '?' typed */
+  ASSERT_STR_EQ(s_cli.input, "??");
+  ASSERT_SCREEN("Username: ", "Username: ");
+  type("\x15");
   type("admjn\x08\x08in\r");
   /* Password: nothing is echoed, not even the erasing. */
   out_clear();
@@ -5121,7 +5326,7 @@ static void test_begin_and_count_filters(void) {
 
   type("usage keys | begin Ctrl-U\r");
   ASSERT_NOT_OUT("Ctrl-B/F");
-  ASSERT_OUT("Ctrl-U   clear line");
+  ASSERT_OUT("Ctrl-U/X delete to line start");
   ASSERT_OUT("Ctrl-W   delete prev word"); /* every line after the first match */
   out_clear();
   type("usage keys | begin nothing-like-this\r");
@@ -5419,6 +5624,8 @@ static void test_builtin_registration(void) {
     ASSERT_EQ(s_pool[find_cmd("clear")].parent, CLI_CMD_BUILTIN);
   }
   ASSERT_EQ(s_pool[find_cmd("quit")].parent, CLI_CMD_ROOT);
+  ASSERT_EQ(s_pool[find_cmd("logout")].parent, CLI_CMD_ROOT);
+  ASSERT_TRUE(s_pool[find_cmd("logout")].callback == cli_cmd_builtin_quit);
   ASSERT_EQ(s_pool[find_cmd("enable")].parent, CLI_CMD_ROOT);
   ASSERT_EQ(s_pool[find_cmd("disable")].parent, CLI_CMD_ROOT);
   ASSERT_EQ(s_pool[find_cmd("configure")].parent, CLI_CMD_ROOT);
@@ -5612,6 +5819,253 @@ static void test_end_in_config_submode(void) {
   TEST_END();
 }
 
+static void test_ctrl_z_ends_config(void) {
+  cli_cmd_handle_t h;
+
+  TEST_START("ctrl_z_ends_config");
+  session_new();
+  h = cli_add_command(&s_cli, CLI_CMD_ROOT, "iface", cmd_interface, CLI_PRIV_PRIVILEGED,
+                      CLI_MODE_CONFIG, "");
+  (void)cli_add_command(&s_cli, h, "shutdown", cmd_name, CLI_PRIV_PRIVILEGED, TEST_MODE_IF, "");
+  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "leave", cmd_leave, CLI_PRIV_PRIVILEGED,
+                        CLI_MODE_CONFIG, "");
+  session_start();
+
+  /* Outside config mode it does nothing. */
+  type("echo a\x1a");
+  ASSERT_STR_EQ(s_cli.input, "echo a");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_EXEC);
+  type("\x15");
+
+  /* In config mode: 'end'. */
+  type("enable\r");
+  type("configure\r");
+  out_clear();
+  type("\x1a");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_ENABLE);
+  ASSERT_EQ(s_cli.nav_depth, 1);
+  ASSERT_OUT("rtr#");
+
+  /* In a mode entered from config, with a line typed: the line runs, then 'end'. */
+  type("configure\r");
+  type("iface\r");
+  ASSERT_EQ(cli_get_mode(&s_cli), TEST_MODE_IF);
+  out_clear();
+  type("shutdown\x1a");
+  ASSERT_OUT("RAN:shutdown");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_ENABLE);
+  ASSERT_EQ(s_cli.context, CLI_CMD_ROOT);
+  ASSERT_EQ(s_cli.nav_depth, 1);
+  ASSERT_STR_EQ(s_cli.input, "");
+#if CLI_ENABLE_HISTORY
+  type("\x1b[A");
+  ASSERT_STR_EQ(s_cli.input, "shutdown");
+  type("\x15");
+#endif
+
+  /* A line that fails still ends the mode. */
+  type("configure\r");
+  out_clear();
+  type("bogus\x1a");
+  ASSERT_OUT("% Unknown command: bogus");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_ENABLE);
+
+  /* Below privileged level it does nothing. */
+  type("configure\r");
+  cli_set_privilege(&s_cli, CLI_PRIV_USER);
+  type("\x1a");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_CONFIG);
+  cli_set_privilege(&s_cli, CLI_PRIV_PRIVILEGED);
+
+  /* A line that ends the session: nothing after it. */
+  ASSERT_EQ(type("leave\x1a"), CLI_ERR_QUIT);
+  ASSERT_EQ(cli_get_session_state(&s_cli), CLI_SESSION_STOP);
+  TEST_END();
+}
+
+static void test_logout_is_quit(void) {
+  TEST_START("logout_is_quit");
+  session_new();
+  cli_set_quit_policy(&s_cli, CLI_QUIT_POLICY_IGNORE);
+  session_start();
+
+  /* The quit handler: its policy applies, at the top level only. */
+  ASSERT_EQ(type("logout\r"), CLI_OK);
+  ASSERT_EQ(cli_get_session_state(&s_cli), CLI_SESSION_RUN);
+  type("calc\r");
+  out_clear();
+  type("logout\r");
+  ASSERT_OUT("% Unknown command: logout");
+  type("exit\r");
+  cli_set_quit_policy(&s_cli, CLI_QUIT_POLICY_CLOSE_SESSION);
+  ASSERT_EQ(type("logout\r"), CLI_ERR_QUIT);
+  ASSERT_EQ(cli_get_session_state(&s_cli), CLI_SESSION_STOP);
+  TEST_END();
+}
+
+#if CLI_ENABLE_COMMAND_LOG
+static int s_log_calls;
+static cli_mode_t s_log_mode;
+static cli_argc_t s_log_argc;
+static int8_t s_log_rc;
+static char s_log_words[128];
+static char s_log_user[64];
+static bool s_log_prints;
+
+/* Records the call; the words joined with '|'. */
+static void log_command(cli_struct_t *cli, cli_mode_t mode, cli_argc_t argc, const char *argv[],
+                        int8_t rc) {
+  size_t used = 0U;
+
+  s_log_calls++;
+  s_log_mode = mode;
+  s_log_argc = argc;
+  s_log_rc = rc;
+  s_log_words[0] = '\0';
+  for (cli_argc_t i = 0; i < argc && used < sizeof(s_log_words); i++) {
+    used += (size_t)snprintf(&s_log_words[used], sizeof(s_log_words) - used, "%s%s",
+                             (i > 0) ? "|" : "", argv[i]);
+  }
+  (void)snprintf(s_log_user, sizeof(s_log_user), "%s", cli_get_username(cli));
+  if (s_log_prints) {
+    cli_println(cli, "LOGGED");
+  }
+}
+
+static void test_command_log(void) {
+  const char *args_at;
+  const char *logged_at;
+  int logged;
+
+  TEST_START("command_log");
+  session_new();
+  cli_set_command_log_cb(&s_cli, log_command);
+  s_log_calls = 0;
+  s_log_prints = false;
+  session_start();
+
+  /* Each typed command after it ran: its words, the mode it was typed in, its result. */
+  type("echo  a \"b c\"\r");
+  ASSERT_EQ(s_log_calls, 1);
+  ASSERT_EQ(s_log_argc, 3);
+  ASSERT_STR_EQ(s_log_words, "echo|a|b c");
+  ASSERT_EQ(s_log_mode, CLI_MODE_EXEC);
+  ASSERT_EQ(s_log_rc, CLI_OK);
+  ASSERT_STR_EQ(s_log_user, "");
+  type("bogus x\r");
+  ASSERT_EQ(s_log_calls, 2);
+  ASSERT_STR_EQ(s_log_words, "bogus|x");
+  ASSERT_EQ(s_log_rc, CLI_ERR);
+  type("e\r");
+  ASSERT_EQ(s_log_calls, 3);
+  ASSERT_EQ(s_log_rc, CLI_ERR_AMBIG);
+
+  /* The cli_exec() a command makes is not reported. */
+  type("nest x\r");
+  ASSERT_EQ(s_log_calls, 4);
+  ASSERT_STR_EQ(s_log_words, "nest|x");
+
+  /* Not reported: lines that do not run, keys, cli_exec(). */
+  type("\r");
+  type("echo \"open\r");
+  (void)cli_exec(&s_cli, "echo z");
+  cli_set_quit_policy(&s_cli, CLI_QUIT_POLICY_IGNORE);
+  type("\x04");
+  ASSERT_EQ(s_log_calls, 4);
+
+  /* The mode typed in, not the one the command leads to; Ctrl-Z reports its line only. */
+  type("enable\r");
+  ASSERT_EQ(s_log_mode, CLI_MODE_EXEC);
+  type("configure\r");
+  ASSERT_EQ(s_log_mode, CLI_MODE_ENABLE);
+  type("exit\r");
+  ASSERT_EQ(s_log_mode, CLI_MODE_CONFIG);
+  type("configure\r");
+  type("echo cfg\x1a");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_ENABLE);
+  ASSERT_STR_EQ(s_log_words, "echo|cfg");
+  ASSERT_EQ(s_log_mode, CLI_MODE_CONFIG);
+  ASSERT_EQ(s_log_calls, 9);
+
+  /* What the callback prints follows the command's output. */
+  s_log_prints = true;
+  out_clear();
+  type("echo b\r");
+  args_at = strstr(s_out, "ARGS [b]");
+  logged_at = strstr(s_out, "LOGGED");
+  ASSERT_TRUE(args_at != NULL && logged_at != NULL && args_at < logged_at);
+  ASSERT_OUT("LOGGED\r\nrtr#");
+  logged = 10;
+#if CLI_ENABLE_PIPE_FILTER
+  /* A filter is not one of the words, and does not filter the callback's output. */
+  out_clear();
+  type("echo b | include zzz\r");
+  ASSERT_STR_EQ(s_log_words, "echo|b");
+  ASSERT_NOT_OUT("ARGS");
+  ASSERT_OUT("LOGGED");
+  out_clear();
+  type("echo b | count\r");
+  args_at = strstr(s_out, "Count: 1");
+  logged_at = strstr(s_out, "LOGGED");
+  ASSERT_TRUE(args_at != NULL && logged_at != NULL && args_at < logged_at);
+  type("| include x\r"); /* a filter alone: no command */
+  logged = 12;
+#endif
+  s_log_prints = false;
+  ASSERT_EQ(s_log_calls, logged);
+
+  /* NULL stops it. */
+  cli_set_command_log_cb(&s_cli, NULL);
+  type("echo q\r");
+  ASSERT_EQ(s_log_calls, logged);
+
+  /* A command that ends the session is reported before it stops. */
+  cli_set_command_log_cb(&s_cli, log_command);
+  cli_set_quit_policy(&s_cli, CLI_QUIT_POLICY_CLOSE_SESSION);
+  ASSERT_EQ(type("quit\r"), CLI_ERR_QUIT);
+  ASSERT_STR_EQ(s_log_words, "quit");
+  ASSERT_EQ(s_log_rc, CLI_ERR_QUIT);
+  TEST_END();
+}
+#endif
+
+#if CLI_ENABLE_AUTH
+static void test_username(void) {
+  TEST_START("username");
+  session_new();
+  (void)cli_add_user(&s_cli, "admin", "pw", CLI_PRIV_USER);
+  cli_require_authorization(&s_cli, true);
+  (void)cli_set_enable_secret(&s_cli, "sec");
+#if CLI_ENABLE_COMMAND_LOG
+  cli_set_command_log_cb(&s_cli, log_command);
+  s_log_calls = 0;
+  s_log_prints = false;
+#endif
+  session_start();
+
+  ASSERT_STR_EQ(cli_get_username(&s_cli), "");
+  type("admin\r");
+  ASSERT_STR_EQ(cli_get_username(&s_cli), ""); /* not logged in yet */
+  type("pw\r");
+  ASSERT_STR_EQ(cli_get_username(&s_cli), "admin");
+  type("enable\r");
+  ASSERT_STR_EQ(cli_get_username(&s_cli), "admin"); /* while the enable password is asked for */
+#if CLI_ENABLE_COMMAND_LOG
+  ASSERT_STR_EQ(s_log_user, "admin");
+  ASSERT_STR_EQ(s_log_words, "enable");
+#endif
+  type("sec\r");
+  ASSERT_EQ(cli_get_privilege(&s_cli), CLI_PRIV_PRIVILEGED);
+  ASSERT_STR_EQ(cli_get_username(&s_cli), "admin");
+#if CLI_ENABLE_COMMAND_LOG
+  ASSERT_EQ(s_log_calls, 1); /* credentials are not commands */
+#endif
+  cli_request_auth(&s_cli);
+  ASSERT_STR_EQ(cli_get_username(&s_cli), "");
+  TEST_END();
+}
+#endif
+
 static void test_builtin_submenu_navigation(void) {
   cli_cmd_handle_t usage;
 
@@ -5688,6 +6142,8 @@ static void test_embedded_demo_registration(void) {
                         CLI_MODE_ANY, "Exit Context");
   (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "quit", cli_cmd_builtin_quit, CLI_PRIV_USER,
                         CLI_MODE_ANY, "Quit Session");
+  (void)cli_add_command(&s_cli, CLI_CMD_ROOT, "logout", cli_cmd_builtin_quit, CLI_PRIV_USER,
+                        CLI_MODE_ANY, "Log out");
   (void)cli_add_command(&s_cli, CLI_CMD_BUILTIN, "help", cli_cmd_builtin_help, CLI_PRIV_USER,
                         CLI_MODE_ANY, "Show commands");
   show = cli_add_command(&s_cli, CLI_CMD_ROOT, "show", NULL, CLI_PRIV_USER, CLI_MODE_ANY, "");
@@ -5710,6 +6166,7 @@ static void test_embedded_demo_registration(void) {
   ASSERT_NOT_OUT("  reboot");
   ASSERT_NOT_OUT("  calc ");
   ASSERT_NOT_OUT("  quit");
+  ASSERT_NOT_OUT("  logout");
 #if CLI_SUBMENU_LISTS_BUILTINS
   ASSERT_OUT("  exit ");
   ASSERT_OUT("  help ");
@@ -5726,6 +6183,7 @@ static void test_embedded_demo_registration(void) {
   type("help\r");
   ASSERT_OUT("  exit ");
   ASSERT_OUT("  quit ");
+  ASSERT_OUT("  logout ");
   ASSERT_OUT("  led");
   TEST_END();
 }
@@ -5753,6 +6211,7 @@ static void test_inline_help_errors(void) {
   /* Tab inside a word with an escaped quote moves to the end of that whole word. */
   type("\x15" "echo \"a\\\"b\" x\x01\x06\x06\x06\x06\x06\t"); /* from before the quote */
   ASSERT_EQ(s_cli.cursor, 11);                                   /* after "a\"b" */
+  type("\x05");
 #endif
 
   /* More words than CLI_MAX_ARGS: only testable when such a line fits the editor. */
@@ -6217,6 +6676,7 @@ int main(void) {
   RUN_SUITE(test_keyword_printable_ascii);
 #if CLI_ENABLE_LINE_WRAP
   RUN_SUITE(test_editor_follows_line_wrap);
+  RUN_SUITE(test_edit_keys_follow_line_wrap);
   RUN_SUITE(test_terminal_width_query);
   RUN_SUITE(test_width_reply_handling);
   RUN_SUITE(test_wrap_prompt_edges);
@@ -6281,6 +6741,8 @@ int main(void) {
   printf("\n--- line editing ---\n");
   RUN_SUITE(test_line_editing_keys);
   RUN_SUITE(test_line_editing_mid_line);
+  RUN_SUITE(test_line_editing_word_keys);
+  RUN_SUITE(test_line_editing_swap_quote_keys);
 #if CLI_ENABLE_HISTORY
   RUN_SUITE(test_history_keys);
 #endif
@@ -6323,6 +6785,14 @@ int main(void) {
   RUN_SUITE(test_enable_submenu_hides_top_level);
   RUN_SUITE(test_exec_commands_in_privileged_exec);
   RUN_SUITE(test_end_in_config_submode);
+  RUN_SUITE(test_ctrl_z_ends_config);
+  RUN_SUITE(test_logout_is_quit);
+#if CLI_ENABLE_COMMAND_LOG
+  RUN_SUITE(test_command_log);
+#endif
+#if CLI_ENABLE_AUTH
+  RUN_SUITE(test_username);
+#endif
   RUN_SUITE(test_builtin_submenu_navigation);
   RUN_SUITE(test_exec_runs_at_current_level);
   RUN_SUITE(test_embedded_demo_registration);

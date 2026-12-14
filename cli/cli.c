@@ -104,13 +104,14 @@
  *=======================================================================================*/
 /* VT100 / ANSI Escape Parser States ----------------------------------------------------*/
 #define ESC_STATE_NORMAL     (uint8_t)0 /**< No active escape sequence. */
-#define ESC_STATE_ESC        (uint8_t)1 /**< Received ESC (0x1B); awaiting '[' or 'O'. */
+#define ESC_STATE_ESC        (uint8_t)1 /**< Received ESC (0x1B); awaiting '[', 'O' or a key. */
 #define ESC_STATE_CSI        (uint8_t)2 /**< ESC '[': no parameter byte received yet. */
 #define ESC_STATE_CSI_REST   (uint8_t)3 /**< CSI after the first parameter (e.g. ";5" modifier). */
 #define ESC_STATE_CSI_IGNORE (uint8_t)4 /**< CSI with private / intermediate bytes; dropped. */
 #define ESC_STATE_SS3        (uint8_t)5 /**< ESC 'O' (SS3): modifier digits, then the key code. */
 #define ESC_STATE_CSI_PARAM  (uint8_t)6 /**< CSI: accumulating the first numeric parameter. */
 #define ESC_STATE_CSI_FKEY   (uint8_t)7 /**< ESC '[' '[': Linux console F1-F5; key code next. */
+#define ESC_STATE_QUOTE      (uint8_t)8 /**< After Ctrl-V / Esc Q: a printable key is typed as is. */
 
 #define ESC_PARAM_MAX 9999 /**< Saturation limit for the accumulated CSI parameter. */
 
@@ -341,10 +342,14 @@ static void cli_move_cursor_delta(cli_struct_t *cli, int16_t delta);
 static void cli_move_cursor_end(cli_struct_t *cli);
 static void cli_insert_char(cli_struct_t *cli, char c);
 static void cli_delete_char(cli_struct_t *cli);
+static void cli_delete_range(cli_struct_t *cli, cli_len_t from, cli_len_t to);
 static void cli_backspace(cli_struct_t *cli);
 static void cli_kill_line(cli_struct_t *cli);
-static void cli_kill_word(cli_struct_t *cli);
-static void cli_clear_input(cli_struct_t *cli);
+static cli_len_t cli_word_start(const cli_struct_t *cli);
+static cli_len_t cli_word_end(const cli_struct_t *cli);
+static void cli_change_case(cli_struct_t *cli, cli_len_t to, bool upper);
+static void cli_transpose_chars(cli_struct_t *cli);
+static void cli_rewrite_range(cli_struct_t *cli, cli_len_t from, cli_len_t to);
 static void cli_redisplay_input(cli_struct_t *cli);
 #if CLI_ENABLE_LINE_WRAP
 static bool cli_wrap_aware(const cli_struct_t *cli);
@@ -449,6 +454,7 @@ static bool cli_cmd_selectable(const cli_struct_t *cli, const cli_cmd_struct_t *
                                cli_cmd_handle_t parent);
 static bool cli_cmd_usable(const cli_struct_t *cli, const cli_cmd_struct_t *cmd);
 static bool cli_mode_includes(cli_mode_t mode, cli_mode_t cmd_mode);
+static bool cli_mode_entered(const cli_struct_t *cli, cli_mode_t mode);
 static bool cli_cmd_handler_below(const cli_struct_t *cli, cli_cmd_handle_t container);
 static const char *cli_cmd_prefix_text(const cli_cmd_struct_t *cmd, const char *word);
 static bool cli_cmd_exact(const cli_cmd_struct_t *cmd, const char *word);
@@ -532,7 +538,10 @@ static int8_t cli_execute_command(cli_struct_t *cli, const char *argv[], cli_arg
 static int8_t cli_execute(cli_struct_t *cli, char *line, bool interactive);
 static bool cli_command_begin(cli_struct_t *cli);
 static void cli_command_end(cli_struct_t *cli, bool outermost);
+static void cli_command_output_end(cli_struct_t *cli);
 static int8_t cli_quit_key(cli_struct_t *cli);
+static bool cli_end_key_applies(const cli_struct_t *cli);
+static int8_t cli_end_key(cli_struct_t *cli);
 static int8_t cli_exec_area(cli_struct_t *cli, char **area, size_t *size);
 static int8_t cli_exec_area_run(cli_struct_t *cli, char *line, size_t len);
 #if CLI_ENABLE_HISTORY && CLI_HISTORY_INDEX_SELECTION
@@ -573,6 +582,7 @@ static int8_t cli_submit_line(cli_struct_t *cli);
 static cli_esc_result_enum_t cli_process_escape(cli_struct_t *cli, int b, bool dispatch);
 static void cli_escape_reset(cli_struct_t *cli);
 static void handle_csi(cli_struct_t *cli, char final);
+static bool handle_esc_key(cli_struct_t *cli, int key, bool dispatch);
 
 /*=======================================================================================
  * Public Functions
@@ -586,13 +596,17 @@ OPENLIBCLI_API int8_t cli_add_builtin_cmds(cli_struct_t *cli) {
 
   /* Every registration is attempted; any failure (pool full, a name that does not fit in
    * CLI_MAX_NAME_LEN) is reported, so a missing built-in does not go unnoticed.
-   * quit, enable, disable and configure are top-level only, as on Cisco IOS. */
+   * quit, logout, enable, disable and configure are top-level only. */
   ok = (cli_add_command(cli, CLI_CMD_BUILTIN, CLI_STR("exit"), cli_cmd_builtin_exit,
                         CLI_PRIV_USER, CLI_MODE_ANY, CLI_STR("Exit session")) != CLI_CMD_INVALID) &&
        ok;
 
   ok = (cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("quit"), cli_cmd_builtin_quit, CLI_PRIV_USER,
                         CLI_MODE_ANY, CLI_STR("Quit session")) != CLI_CMD_INVALID) &&
+       ok;
+
+  ok = (cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("logout"), cli_cmd_builtin_quit, CLI_PRIV_USER,
+                        CLI_MODE_ANY, CLI_STR("Log out")) != CLI_CMD_INVALID) &&
        ok;
 
   ok = (cli_add_command(cli, CLI_CMD_ROOT, CLI_STR("enable"), cli_cmd_builtin_enable, CLI_PRIV_USER,
@@ -1038,9 +1052,17 @@ OPENLIBCLI_API int8_t cli_cmd_builtin_usage_keys(cli_struct_t *cli, const char *
     CLI_PRINTLN_STR(cli, "  Ctrl-P/N history prev/next");
     CLI_PRINTLN_STR(cli, "  Ctrl-A/E line start/end");
     CLI_PRINTLN_STR(cli, "  Ctrl-B/F cursor left/right");
-    CLI_PRINTLN_STR(cli, "  Ctrl-U   clear line");
+    CLI_PRINTLN_STR(cli, "  Esc B/F  word left/right");
+    CLI_PRINTLN_STR(cli, "  Ctrl-U/X delete to line start");
     CLI_PRINTLN_STR(cli, "  Ctrl-W   delete prev word");
+    CLI_PRINTLN_STR(cli, "  Esc D    delete to word end");
     CLI_PRINTLN_STR(cli, "  Ctrl-K   delete to EOL");
+    CLI_PRINTLN_STR(cli, "  Ctrl-T   swap characters");
+    CLI_PRINTLN_STR(cli, "  Esc C    capitalize letter");
+    CLI_PRINTLN_STR(cli, "  Esc L/U  lower/upper case to word end");
+    CLI_PRINTLN_STR(cli, "  Ctrl-V   type next key as is (or Esc Q)");
+    CLI_PRINTLN_STR(cli, "  Ctrl-R   redraw line");
+    CLI_PRINTLN_STR(cli, "  Ctrl-Z   end (config modes)");
     rc = CLI_OK;
   }
 
@@ -1593,6 +1615,35 @@ OPENLIBCLI_API void cli_set_mode_change_cb(cli_struct_t *cli, cli_mode_fn fn) {
   if (cli != NULL) {
     cli->on_mode_change = fn;
   }
+}
+
+#if CLI_ENABLE_COMMAND_LOG
+OPENLIBCLI_API void cli_set_command_log_cb(cli_struct_t *cli, cli_command_log_fn fn) {
+  if (cli != NULL) {
+    cli->command_log_cb = fn;
+  }
+}
+#endif
+
+OPENLIBCLI_API const char *cli_get_username(const cli_struct_t *cli) {
+  const char *name = "";
+
+#if CLI_ENABLE_AUTH
+  if (cli != NULL) {
+    /* Logged in: also while the enable password is asked for, or an enable lockout runs. */
+    bool held =
+        (cli->auth_state == CLI_AUTH_ENABLE_MODE_PASSWORD || cli->auth_state == CLI_AUTH_LOCKOUT);
+
+    if (cli->auth_state == CLI_AUTH_AUTHENTICATED ||
+        (held && cli->auth_resume_state == CLI_AUTH_AUTHENTICATED)) {
+      name = cli->auth_username;
+    }
+  }
+#else
+  (void)cli;
+#endif
+
+  return name;
 }
 
 #if CLI_ENABLE_MODE_NAMES
@@ -3799,27 +3850,41 @@ static void cli_insert_char(cli_struct_t *cli, char c) {
  * @param[in] cli  Active CLI session.
  */
 static void cli_delete_char(cli_struct_t *cli) {
-  if (cli->cursor < cli->input_len) {
-    (void)memmove(&cli->input[cli->cursor], &cli->input[cli->cursor + 1],
-                  (size_t)(cli->input_len - cli->cursor - 1));
-    cli->input_len--;
+  cli_delete_range(cli, cli->cursor, cli->cursor + 1);
+}
+
+/**
+ * @brief Delete input positions [@p from, @p to); the cursor ends at @p from.
+ * @param[in] cli   Active CLI session.
+ * @param[in] from  First position deleted.
+ * @param[in] to    Position after the last one deleted (at most @c input_len).
+ */
+static void cli_delete_range(cli_struct_t *cli, cli_len_t from, cli_len_t to) {
+  if (from < to && to <= cli->input_len) {
+    cli_len_t count = to - from;
+
+    cli_move_cursor(cli, from);
+    (void)memmove(&cli->input[from], &cli->input[to], (size_t)(cli->input_len - to));
+    cli->input_len -= count;
     cli->input[cli->input_len] = '\0';
 
-    /* Rewrite the tail, erase the last character it leaves behind, reposition */
-    cli_raw_write(cli, (const uint8_t *)&cli->input[cli->cursor], cli->input_len - cli->cursor);
+    /* Rewrite the tail, erase what it leaves behind, reposition */
+    cli_raw_write(cli, (const uint8_t *)&cli->input[from], cli->input_len - from);
 #if CLI_ENABLE_LINE_WRAP
     if (cli_wrap_aware(cli)) {
-      if (cli->cursor < cli->input_len) {
+      if (from < cli->input_len) {
         cli_cursor_settle(cli, cli->input_len); /* only after text that was written */
       }
       CLI_WSTR(cli, "\x1b"
-                    "[K");
-      cli_cursor_goto(cli, cli->input_len, cli->cursor);
+                    "[J");
+      cli_cursor_goto(cli, cli->input_len, from);
     } else
 #endif
     {
-      cli_write_char(cli, ' ');
-      cli_cursor_goto(cli, cli->input_len + 1, cli->cursor);
+      for (cli_len_t i = 0; i < count; i++) {
+        cli_write_char(cli, ' ');
+      }
+      cli_cursor_goto(cli, cli->input_len + count, from);
     }
     cli_history_capture_edited_preview(cli);
   }
@@ -3867,29 +3932,90 @@ static void cli_kill_line(cli_struct_t *cli) {
 }
 
 /**
- * @brief Delete the word immediately before the cursor (Ctrl+W).
+ * @brief Start of the word before the cursor, spaces before the cursor included (Ctrl+W,
+ *        Esc B). A word is a run of non-spaces.
  * @param[in] cli  Active CLI session.
+ * @return Input position.
  */
-static void cli_kill_word(cli_struct_t *cli) {
-  /* Delete word (run of non-spaces) before cursor, skip leading spaces */
-  while (cli->cursor > 0 && cli->input[cli->cursor - 1] == ' ') {
-    cli_backspace(cli);
+static cli_len_t cli_word_start(const cli_struct_t *cli) {
+  cli_len_t pos = cli->cursor;
+
+  while (pos > 0 && cli->input[pos - 1] == ' ') {
+    pos--;
+  }
+  while (pos > 0 && cli->input[pos - 1] != ' ') {
+    pos--;
   }
 
-  while (cli->cursor > 0 && cli->input[cli->cursor - 1] != ' ') {
-    cli_backspace(cli);
+  return pos;
+}
+
+/**
+ * @brief End of the word at or after the cursor, spaces before it included (Esc F, D, L, U).
+ * @param[in] cli  Active CLI session.
+ * @return Input position.
+ */
+static cli_len_t cli_word_end(const cli_struct_t *cli) {
+  cli_len_t pos = cli->cursor;
+
+  while (pos < cli->input_len && cli->input[pos] == ' ') {
+    pos++;
+  }
+  while (pos < cli->input_len && cli->input[pos] != ' ') {
+    pos++;
+  }
+
+  return pos;
+}
+
+/**
+ * @brief Change the case of input positions [cursor, @p to); the cursor ends at @p to.
+ * @param[in] cli    Active CLI session.
+ * @param[in] to     Position after the last one changed (at most @c input_len).
+ * @param[in] upper  @c true for upper case, @c false for lower case.
+ */
+static void cli_change_case(cli_struct_t *cli, cli_len_t to, bool upper) {
+  if (cli->cursor < to && to <= cli->input_len) {
+    for (cli_len_t i = cli->cursor; i < to; i++) {
+      int c = (int)(unsigned char)cli->input[i];
+      cli->input[i] = (char)(upper ? toupper(c) : tolower(c));
+    }
+    cli_rewrite_range(cli, cli->cursor, to);
   }
 }
 
 /**
- * @brief Clear the entire input buffer and erase the displayed line (Ctrl+U).
+ * @brief Swap the character before the cursor with the one at it, or the last two at the
+ *        end of the line (Ctrl+T); the cursor ends after both.
  * @param[in] cli  Active CLI session.
  */
-static void cli_clear_input(cli_struct_t *cli) {
-  cli_move_cursor(cli, cli->input_len);
-  while (cli->input_len > 0) {
-    cli_backspace(cli);
+static void cli_transpose_chars(cli_struct_t *cli) {
+  if (cli->cursor > 0 && cli->input_len >= 2) {
+    cli_len_t at = (cli->cursor < cli->input_len) ? cli->cursor : (cli_len_t)(cli->cursor - 1);
+    char c = cli->input[at - 1];
+
+    cli->input[at - 1] = cli->input[at];
+    cli->input[at] = c;
+    cli_rewrite_range(cli, at - 1, at + 1);
   }
+}
+
+/**
+ * @brief Show input positions [@p from, @p to) again after they changed in place; the
+ *        cursor ends at @p to.
+ * @param[in] cli   Active CLI session.
+ * @param[in] from  First position changed.
+ * @param[in] to    Position after the last one changed (after @p from, at most
+ *                  @c input_len).
+ */
+static void cli_rewrite_range(cli_struct_t *cli, cli_len_t from, cli_len_t to) {
+  cli_move_cursor(cli, from);
+  cli_raw_write(cli, (const uint8_t *)&cli->input[from], to - from);
+#if CLI_ENABLE_LINE_WRAP
+  cli_cursor_settle(cli, to);
+#endif
+  cli->cursor = to;
+  cli_history_capture_edited_preview(cli);
 }
 
 /**
@@ -4509,16 +4635,30 @@ static bool cli_cmd_usable(const cli_struct_t *cli, const cli_cmd_struct_t *cmd)
   bool usable = CLI_CMD_IS_IN_USE(cmd) && cmd->privilege <= cli->privilege;
 
   if (usable && !cli_mode_includes(cli->mode, cmd->mode)) {
-    bool entered = False;
-
-    for (uint8_t i = 0U; i < cli->nav_depth && !entered; i++) {
-      entered = cli_mode_includes(cli->nav_stack[i].mode, cmd->mode);
-    }
-    usable = entered && cli_is_within(cli, (cli_cmd_handle_t)(cmd - cli->cmd_pool),
-                                      CLI_CMD_BUILTIN);
+    usable = cli_mode_entered(cli, cmd->mode) &&
+             cli_is_within(cli, (cli_cmd_handle_t)(cmd - cli->cmd_pool), CLI_CMD_BUILTIN);
   }
 
   return usable;
+}
+
+/**
+ * @brief Test whether the session is in a level where @p mode's commands work, or in one
+ *        entered from such a level.
+ *
+ * @param[in] cli   Active CLI session.
+ * @param[in] mode  Mode a command is registered for.
+ *
+ * @return @c true if the current level or a saved one includes @p mode.
+ */
+static bool cli_mode_entered(const cli_struct_t *cli, cli_mode_t mode) {
+  bool entered = cli_mode_includes(cli->mode, mode);
+
+  for (uint8_t i = 0U; i < cli->nav_depth && !entered; i++) {
+    entered = cli_mode_includes(cli->nav_stack[i].mode, mode);
+  }
+
+  return entered;
 }
 
 /**
@@ -5896,9 +6036,9 @@ static int8_t cli_parse_filter(cli_struct_t *cli, char *line) {
 /**
  * @brief Feed one received byte into the CLI engine.
  *
- * Handles escape sequences, control characters (Ctrl+A/E/B/F/K/W/U/D/L,
- * Tab, Backspace, Enter), printable characters, and the @c ? inline-help
- * trigger.  Call from an RTOS task, ISR-driven drain, or select/poll loop.
+ * Handles escape sequences (Esc B/F/D/C/L/U/Q included), control characters
+ * (Ctrl+A/E/B/F/K/W/U/X/T/R/V/D/L/Z, Tab, Backspace, Enter), printable characters, and the
+ * @c ? inline-help trigger.  Call from an RTOS task, ISR-driven drain, or select/poll loop.
  *
  * @param[in] cli   Active CLI session.
  * @param[in] byte  The received byte to process.
@@ -5976,12 +6116,37 @@ static int8_t cli_feed(cli_struct_t *cli, int byte) {
 
         /* Ctrl+W — kill word backward */
         case 0x17:
-          cli_kill_word(cli);
+          cli_delete_range(cli, cli_word_start(cli), cli->cursor);
           break;
 
-        /* Ctrl+U — kill whole line */
+        /* Ctrl+U, Ctrl+X — kill to start of line */
         case 0x15:
-          cli_clear_input(cli);
+        case 0x18:
+          cli_delete_range(cli, 0, cli->cursor);
+          break;
+
+        /* Ctrl+T — swap characters */
+        case 0x14:
+          cli_transpose_chars(cli);
+          break;
+
+        /* Ctrl+R — show the line again, on a new row */
+        case 0x12:
+          cli_input_newline(cli);
+          cli_redraw_line(cli);
+          break;
+
+        /* Ctrl+V — the next printable key is typed as is ('?' too) */
+        case 0x16:
+          cli->esc_state = ESC_STATE_QUOTE;
+          break;
+
+        /* Ctrl+Z — 'end' in a config level, after the typed line runs */
+        case 0x1A:
+          if (cli_end_key_applies(cli)) {
+            cli_input_newline(cli);
+            cli_after_command(cli, cli_end_key(cli), &rc);
+          }
           break;
 
         /* Ctrl+D — delete char under cursor */
@@ -6097,6 +6262,47 @@ static int8_t cli_quit_key(cli_struct_t *cli) {
 }
 
 /**
+ * @brief Test whether Ctrl-Z acts: where the built-in @c end works (a configuration level,
+ *        or one entered from it, at privileged level).
+ *
+ * @param[in] cli  Active CLI session.
+ *
+ * @return @c true in such a level.
+ */
+static bool cli_end_key_applies(const cli_struct_t *cli) {
+  return cli_mode_entered(cli, CLI_MODE_CONFIG) && cli->privilege >= CLI_PRIV_PRIVILEGED;
+}
+
+/**
+ * @brief Ctrl-Z in a configuration level: run the typed line as Enter does, then the end
+ *        handler, unless the line left the configuration level or the session.
+ *
+ * @param[in] cli  Active CLI session.
+ *
+ * @return Result of @c cli_cmd_builtin_end(), or of the line when the handler did not run.
+ */
+static int8_t cli_end_key(cli_struct_t *cli) {
+  int8_t rc = CLI_OK;
+
+  if (cli->input_len > 0) {
+    rc = cli_submit_line(cli);
+  }
+
+  if (rc != CLI_ERR_QUIT && rc != CLI_ERR_AUTH && rc != CLI_EXEC_REPLAY_INPUT &&
+      cli->session_state == CLI_SESSION_RUN && !cli_state_is_auth_input(cli) &&
+      cli_end_key_applies(cli)) {
+    bool outermost;
+
+    cli->exec_used = cli->input_len + 1; /* as cli_quit_key() */
+    outermost = cli_command_begin(cli);
+    rc = cli_cmd_builtin_end(cli, "end", 0, NULL);
+    cli_command_end(cli, outermost);
+  }
+
+  return rc;
+}
+
+/**
  * @brief Iterative command tree walk and execution.
  *
  * Matches tokens in @p argv against the command tree, descending through
@@ -6190,11 +6396,13 @@ static int8_t cli_execute_command(cli_struct_t *cli, const char *argv[], cli_arg
  * to the history, and dispatches via @c cli_execute_command(). Command handlers
  * may run further lines through @c cli_exec(); those nested executions share
  * the outer command's output state (pipe filter, open output line), which only
- * the outermost execution sets up and finishes.
+ * the outermost execution sets up and finishes. A typed command is then reported to the
+ * command log callback.
  *
  * @param[in]     cli          Active CLI session.
  * @param[in,out] line         Line to run (tokenized in place).
- * @param[in]     interactive  @c true for a line typed by the user (recorded in history).
+ * @param[in]     interactive  @c true for a line typed by the user (recorded in history and
+ *                             the command log).
  *
  * @return @c CLI_OK on success, @c CLI_ERR_QUIT on exit/quit, @c CLI_ERR on
  * failure.
@@ -6202,7 +6410,10 @@ static int8_t cli_execute_command(cli_struct_t *cli, const char *argv[], cli_arg
 static int8_t cli_execute(cli_struct_t *cli, char *line, bool interactive) {
   int8_t rc = CLI_OK;
   bool outermost = cli_command_begin(cli);
-#if !CLI_ENABLE_HISTORY
+#if CLI_ENABLE_COMMAND_LOG
+  cli_mode_t mode = cli->mode; /* the command may change it */
+#endif
+#if !CLI_ENABLE_HISTORY && !CLI_ENABLE_COMMAND_LOG
   (void)interactive; /* only decides whether the line is recorded */
 #endif
 
@@ -6262,6 +6473,12 @@ static int8_t cli_execute(cli_struct_t *cli, char *line, bool interactive) {
       /* Reported above. */
     } else if (argc > 0) {
       rc = cli_execute_command(cli, argv, argc);
+#if CLI_ENABLE_COMMAND_LOG
+      if (interactive && outermost && cli->command_log_cb != NULL) {
+        cli_command_output_end(cli); /* the command's output is done; the log's is unfiltered */
+        cli->command_log_cb(cli, mode, argc, argv, rc);
+      }
+#endif
     } else {
       /* The line is not empty, so it was only a filter ('| include x'). */
       CLI_DIAG(cli, "% Missing command before '|'.");
@@ -6326,14 +6543,24 @@ static bool cli_command_begin(cli_struct_t *cli) {
  */
 static void cli_command_end(cli_struct_t *cli, bool outermost) {
   if (outermost) {
-    cli_output_end_line(cli);
-#if CLI_ENABLE_PIPE_FILTER
-    cli_filter_flush(cli);
-    cli_filter_reset(cli);
-#endif
+    cli_command_output_end(cli);
   }
 
   cli->exec_depth--;
+}
+
+/**
+ * @brief Finish the outermost command's output: end its last line, emit a deferred filter
+ *        result and drop the filter.
+ *
+ * @param[in] cli  Active CLI session.
+ */
+static void cli_command_output_end(cli_struct_t *cli) {
+  cli_output_end_line(cli);
+#if CLI_ENABLE_PIPE_FILTER
+  cli_filter_flush(cli);
+  cli_filter_reset(cli);
+#endif
 }
 
 /* Authentication -----------------------------------------------------------------------*/
@@ -6756,6 +6983,7 @@ static int8_t cli_auth_handle(cli_struct_t *cli, int byte) {
 
     case 0x0B:
     case 0x15:
+    case 0x18:
       cli_auth_clear_input(cli);
       break;
 
@@ -7337,8 +7565,8 @@ static void cli_auth_insert_char(cli_struct_t *cli, char c) {
 /**
  * @brief Feed one byte into the VT100 / ANSI escape-sequence state machine.
  *
- * Recognises @c ESC [ (CSI) and @c ESC O (SS3) sequences following the
- * ECMA-48 byte classes: parameter bytes 0x30-0x3F, intermediate bytes
+ * Recognises Esc + key (@c handle_esc_key()), and @c ESC [ (CSI) and @c ESC O (SS3)
+ * sequences following the ECMA-48 byte classes: parameter bytes 0x30-0x3F, intermediate bytes
  * 0x20-0x2F, final byte 0x40-0x7E. The first and the last numeric parameter are
  * kept; keys use the first, and extra parameters such as the @c ;5 modifier of
  * Ctrl+Arrow are ignored. The last is the column of the terminal's reply to a width
@@ -7348,7 +7576,8 @@ static void cli_auth_insert_char(cli_struct_t *cli, char c) {
  * intermediate bytes are consumed without action. An SS3 sequence may carry
  * modifier digits before its key code (@c ESC O 2 P); the Linux console's
  * F1-F5 (@c ESC [ [ A .. @c E) are consumed without action. A control byte
- * inside a sequence aborts it and is processed normally.
+ * inside a sequence aborts it and is processed normally. After Ctrl+V or Esc Q a printable
+ * key is inserted as is, when dispatching; any other key acts as usual.
  *
  * For example: Up Arrow sends: 0x1B (ESC), then [, then A often read as \033[A
  *
@@ -7371,14 +7600,20 @@ static cli_esc_result_enum_t cli_process_escape(cli_struct_t *cli, int b, bool d
 
   switch (cli->esc_state) {
   case ESC_STATE_NORMAL:
+  case ESC_STATE_QUOTE:
     if (b == ASCII_ESC) {
       cli->esc_state = ESC_STATE_ESC;
       cli->esc_param = 0;
 #if CLI_ENABLE_LINE_WRAP
       cli->esc_param_last = 0;
 #endif
+    } else if (cli->esc_state == ESC_STATE_QUOTE && dispatch && b >= 0x20 && b < ASCII_DEL) {
+      cli->esc_state = ESC_STATE_NORMAL;
+      cli_insert_char(cli, (char)b); /* '?' included */
+      result = CLI_ESC_KEY;
     } else {
-      result = CLI_ESC_NONE; /* not an escape byte */
+      cli->esc_state = ESC_STATE_NORMAL;
+      result = CLI_ESC_NONE; /* not an escape byte; any other key after Ctrl-V acts as usual */
     }
     break;
 
@@ -7389,6 +7624,8 @@ static cli_esc_result_enum_t cli_process_escape(cli_struct_t *cli, int b, bool d
       cli->esc_state = ESC_STATE_SS3;
     } else if (b == ASCII_ESC) {
       /* Repeated ESC: start over. */
+    } else if (handle_esc_key(cli, b, dispatch)) {
+      result = CLI_ESC_KEY; /* the key set the next state */
     } else {
       /* ESC + other key (e.g. Alt+key): drop the ESC, process the key normally. */
       cli->esc_state = ESC_STATE_NORMAL;
@@ -7517,6 +7754,60 @@ static void cli_escape_reset(cli_struct_t *cli) {
 #if CLI_ENABLE_LINE_WRAP
   cli->esc_param_last = 0;
 #endif
+}
+
+/**
+ * @brief Esc + key (or Alt + key): B/F word left/right, D delete to the end of the word,
+ *        C upper-case the character, L/U lower/upper-case to the end of the word, Q as
+ *        Ctrl+V. Sets the parser's next state.
+ *
+ * @param[in] cli       Active CLI session.
+ * @param[in] key       Byte after the ESC; either case.
+ * @param[in] dispatch  @c true to act; @c false to only consume (credential input).
+ *
+ * @return @c true if @p key is one of these keys.
+ */
+static bool handle_esc_key(cli_struct_t *cli, int key, bool dispatch) {
+  int k = (key >= 'A' && key <= 'Z') ? (key - 'A' + 'a') : key;
+  bool known = (k == 'b' || k == 'f' || k == 'd' || k == 'c' || k == 'l' || k == 'u' || k == 'q');
+
+  if (known) {
+    cli->esc_state = ESC_STATE_NORMAL;
+  }
+
+  if (known && dispatch) {
+    switch (k) {
+    case 'b':
+      cli_move_cursor(cli, cli_word_start(cli));
+      break;
+
+    case 'f':
+      cli_move_cursor(cli, cli_word_end(cli));
+      break;
+
+    case 'd':
+      cli_delete_range(cli, cli->cursor, cli_word_end(cli));
+      break;
+
+    case 'c':
+      cli_change_case(cli, (cli->cursor < cli->input_len) ? cli->cursor + 1 : cli->cursor, True);
+      break;
+
+    case 'l':
+      cli_change_case(cli, cli_word_end(cli), False);
+      break;
+
+    case 'u':
+      cli_change_case(cli, cli_word_end(cli), True);
+      break;
+
+    default: /* 'q' */
+      cli->esc_state = ESC_STATE_QUOTE;
+      break;
+    }
+  }
+
+  return known;
 }
 
 /**

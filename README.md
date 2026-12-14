@@ -38,6 +38,7 @@ A command-line interface library written in **pure C99** with **100 % static mem
       - [Quoted arguments](#quoted-arguments)
       - [Inline help](#inline-help)
     - [Authentication](#authentication)
+    - [Command Log](#command-log)
     - [Non-Blocking / Embedded Usage](#non-blocking--embedded-usage)
     - [Programmatic Command Execution](#programmatic-command-execution)
       - [`cli_exec` — Execute a command string](#cli_exec--execute-a-command-string)
@@ -70,7 +71,7 @@ A command-line interface library written in **pure C99** with **100 % static mem
 | **Tab completion** | Unique match auto-completes; multiple matches lists possibilities. |
 | **Inline `?` help** | Context-sensitive help at any point in a partial command. |
 | **History** | Arrow key / Ctrl-P/N navigation over a configurable ring buffer. Consecutive duplicate filtering. |
-| **VT100 line editing** | Ctrl-A/E/B/F/K/W/U/L/D plus Home/End/Delete escape sequences. |
+| **VT100 line editing** | Ctrl-A/E/B/F/K/W/U/X/T/R/V/L/D/Z and Esc B/F/D/C/L/U/Q, plus Home/End/Delete escape sequences. |
 | **Pipe filters** | `\| grep`, `\| exclude`, `\| begin`, `\| count` applied to any command output. If enabled. |
 | **Authentication** | local user table or custom callbacks, Cisco-style `enable` password for privilege escalation, configurable auth failure policy (lockout/close). |
 | **Banner / MOTD** | Displayed at session start before the login prompt. |
@@ -125,6 +126,7 @@ Password:
 router> ?
   exit                Exit session
   quit                Quit session
+  logout              Log out
   disable             Leave Privileged mode
   configure           Config mode
   help                Show commands
@@ -499,9 +501,9 @@ void setup_commands(void)
 
     // A built-in of your own: works at every level
     cli_register_command(&s_cli, CLI_CMD_BUILTIN,
-        "logout", cmd_logout,
+        "whoami", cmd_whoami,
         CLI_PRIV_USER, CLI_MODE_ANY,
-        "End the session");
+        "Show the logged-in user");
 }
 ```
 
@@ -515,9 +517,9 @@ The parent decides where a command works:
 | a command's handle | inside that submenu only |
 | `CLI_CMD_BUILTIN` | at every level (`exit`, `help`, ...) |
 
-Inside a submenu, top-level commands are `% Unknown command`, as on Cisco IOS. `CLI_SUBMENU_LISTS_BUILTINS` (in `cli_config.h`) chooses what a submenu's `help`, `?` and Tab show:
+Inside a submenu, top-level commands are `% Unknown command`. `CLI_SUBMENU_LISTS_BUILTINS` (in `cli_config.h`) chooses what a submenu's `help`, `?` and Tab show:
 
-| | `1` (default, Cisco way) | `0` |
+| | `1` (default) | `0` |
 | --- | --- | --- |
 | `calc> help` | `arith`, then the built-ins | `arith` |
 | Built-in typed in a submenu | full keyword or abbreviation | full keyword only |
@@ -591,7 +593,7 @@ leaves it out, as it costs two pointers per command node).
 | `CLI_MODE_CONFIG` | 3 | `router(config)#` |
 | `CLI_MODE_USER_BASE` | 20 | First user-defined mode |
 
-As on Cisco IOS, privileged exec (`CLI_MODE_ENABLE`) also runs the commands registered for `CLI_MODE_EXEC`. A keyword is registered once, for `CLI_MODE_EXEC`; registering it again for `CLI_MODE_ENABLE` is refused. To offer more in privileged exec, give the extra sub-commands `CLI_PRIV_PRIVILEGED`, as IOS does with `show running-config`.
+Privileged exec (`CLI_MODE_ENABLE`) also runs the commands registered for `CLI_MODE_EXEC`. A keyword is registered once, for `CLI_MODE_EXEC`; registering it again for `CLI_MODE_ENABLE` is refused. To offer more in privileged exec, give the extra sub-commands `CLI_PRIV_PRIVILEGED` (for example `show running-config`).
 
 #### Custom modes
 
@@ -691,6 +693,35 @@ Passwords in the local table and the enable secret are kept in plain text inside
 The session starts every login at `CLI_PRIV_USER`; a callback grants more by calling `cli_set_privilege()` before returning `CLI_OK`. Users at `CLI_PRIV_PRIVILEGED` or above start in privileged exec. After three failed logins — or three consecutive wrong enable secrets — the `cli_set_auth_failure_mode()` policy applies: close the session, or lock input out for `cli_set_auth_lockout_duration()` seconds (input typed during a lockout is discarded; without a time source the session is closed instead). Cursor keys and history recall are ignored while a username or password is being typed, and command history is cleared whenever the session restarts or re-authenticates.
 
 > **API change:** `cli_auth_fn` and `cli_enable_fn` now receive the session (`cli_struct_t *cli`) as their first parameter, and `cli_print_v_fn` receives the print kind and returns the character count.
+
+---
+
+### Command Log
+
+A configuration change log, an audit trail or a notification: the callback hears of each command the user typed, after it ran.
+
+```c
+static void log_command(cli_struct_t *cli, cli_mode_t mode, cli_argc_t argc,
+                        const char *argv[], int8_t rc)
+{
+    if (mode != CLI_MODE_EXEC && mode != CLI_MODE_ENABLE) { // configuration modes only
+        printf("%ld %s:", (long)time(NULL), cli_get_username(cli));
+        for (cli_argc_t i = 0; i < argc; i++) {
+            printf(" %s", argv[i]);
+        }
+        printf(" -> %s\n", (rc == CLI_OK) ? "ok" : "failed");
+    }
+}
+cli_set_command_log_cb(cli, log_command);
+```
+
+- **Who:** `cli_get_username()`, `""` without a login. **When:** your clock.
+- **Which command:** the words typed (a pipe filter not included), and the mode they were typed in.
+- **Result:** what the command returned; unknown and ambiguous commands are reported too.
+- Not reported: lines that do not run (a syntax error), keys (Ctrl-D, the `end` of Ctrl-Z) and `cli_exec()`.
+- What the callback prints follows the command's output and is not filtered by its pipe.
+
+Needs `CLI_ENABLE_COMMAND_LOG` (1 by default; 0 in the AVR profile).
 
 ---
 
@@ -797,12 +828,13 @@ static cli_transport_ret_t cap_write(void *ctx, const uint8_t *data,
 
 ### Built-in Commands
 
-These are registered by calling `cli_add_builtin_cmds(cli)`. As on Cisco IOS, `quit`, `enable`, `disable` and `configure` work at the top level only; the others at every level (`CLI_CMD_BUILTIN`).
+These are registered by calling `cli_add_builtin_cmds(cli)`. `quit`, `logout`, `enable`, `disable` and `configure` work at the top level only; the others at every level (`CLI_CMD_BUILTIN`).
 
 | Command | Works | Mode | Privilege | Action |
 | --- | --- | --- | --- | --- |
 | `exit` | every level | any | user | Leave current mode; quit if already in exec |
 | `quit` | top level | any | user | End the session |
+| `logout` | top level | any | user | The same as `quit` |
 | `enable` | top level | exec (no effect in enable) | user | Enter privileged mode (prompts for secret if set) |
 | `disable` | top level | enable | privileged | Return to user exec mode |
 | `configure` | top level | enable | privileged | Enter global config mode |
@@ -814,7 +846,7 @@ These are registered by calling `cli_add_builtin_cmds(cli)`. As on Cisco IOS, `q
 | `history` | every level | any | user | Display command history |
 | `clear` | every level | any | user | Clear terminal screen |
 
-Ctrl-D ends the session at any level.
+Ctrl-D ends the session at any level. Ctrl-Z, where `end` works, runs the typed line and then `end`; elsewhere it does nothing.
 
 ---
 
