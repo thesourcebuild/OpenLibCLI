@@ -591,7 +591,7 @@ leaves it out, as it costs two pointers per command node).
 | `CLI_MODE_CONFIG` | 3 | `router(config)#` |
 | `CLI_MODE_USER_BASE` | 20 | First user-defined mode |
 
-As on Cisco IOS, privileged exec (`CLI_MODE_ENABLE`) also runs the commands registered for `CLI_MODE_EXEC`, so one keyword can't be registered for both.
+As on Cisco IOS, privileged exec (`CLI_MODE_ENABLE`) also runs the commands registered for `CLI_MODE_EXEC`. A keyword is registered once, for `CLI_MODE_EXEC`; registering it again for `CLI_MODE_ENABLE` is refused. To offer more in privileged exec, give the extra sub-commands `CLI_PRIV_PRIVILEGED`, as IOS does with `show running-config`.
 
 #### Custom modes
 
