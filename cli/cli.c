@@ -448,6 +448,7 @@ static bool cli_print_help_cb(cli_struct_t *cli, cli_cmd_handle_t h, const char 
 static bool cli_cmd_selectable(const cli_struct_t *cli, const cli_cmd_struct_t *cmd,
                                cli_cmd_handle_t parent);
 static bool cli_cmd_usable(const cli_struct_t *cli, const cli_cmd_struct_t *cmd);
+static bool cli_mode_includes(cli_mode_t mode, cli_mode_t cmd_mode);
 static bool cli_cmd_handler_below(const cli_struct_t *cli, cli_cmd_handle_t container);
 static const char *cli_cmd_prefix_text(const cli_cmd_struct_t *cmd, const char *word);
 static bool cli_cmd_exact(const cli_cmd_struct_t *cmd, const char *word);
@@ -4496,14 +4497,37 @@ static bool cli_cmd_selectable(const cli_struct_t *cli, const cli_cmd_struct_t *
  * @brief Test whether @p cmd is in use and allowed at the session's privilege level and in
  *        its mode (hidden commands included).
  *
+ * A built-in (or a command below one) registered for a mode also works in every level
+ * entered from that mode: @c end in a configuration sub-mode.
+ *
  * @param[in] cli  Active CLI session.
  * @param[in] cmd  Command node.
  *
  * @return @c true if the session may use the command.
  */
 static bool cli_cmd_usable(const cli_struct_t *cli, const cli_cmd_struct_t *cmd) {
-  return (CLI_CMD_IS_IN_USE(cmd) && cmd->privilege <= cli->privilege &&
-          (cmd->mode == CLI_MODE_ANY || cmd->mode == cli->mode));
+  bool usable = CLI_CMD_IS_IN_USE(cmd) && cmd->privilege <= cli->privilege;
+
+  if (usable && !cli_mode_includes(cli->mode, cmd->mode)) {
+    bool entered = False;
+
+    for (uint8_t i = 0U; i < cli->nav_depth && !entered; i++) {
+      entered = cli_mode_includes(cli->nav_stack[i].mode, cmd->mode);
+    }
+    usable = entered && cli_is_within(cli, (cli_cmd_handle_t)(cmd - cli->cmd_pool),
+                                      CLI_CMD_BUILTIN);
+  }
+
+  return usable;
+}
+
+/**
+ * @brief Test whether a command registered for @p cmd_mode is usable in @p mode: the same
+ *        mode, @c CLI_MODE_ANY, or user exec within privileged exec.
+ */
+static bool cli_mode_includes(cli_mode_t mode, cli_mode_t cmd_mode) {
+  return (cmd_mode == CLI_MODE_ANY) || (cmd_mode == mode) ||
+         (cmd_mode == CLI_MODE_EXEC && mode == CLI_MODE_ENABLE);
 }
 
 /**
@@ -4653,8 +4677,8 @@ static bool cli_cmd_exact(const cli_cmd_struct_t *cmd, const char *word) {
  * @brief Test whether @p name is already the name or an alias of a sibling under
  *        @p parent that can be visible in the same mode.
  *
- * Two commands collide when their modes overlap (equal, or either is
- * @c CLI_MODE_ANY): the second one could never be selected by name.
+ * Two commands collide when one is usable in the other's mode (@c cli_mode_includes()): the
+ * second one could never be selected by name.
  *
  * @param[in] cli     Active CLI session.
  * @param[in] parent  Parent of the new name.
@@ -4672,7 +4696,7 @@ static bool cli_name_taken(const cli_struct_t *cli, cli_cmd_handle_t parent, cli
   for (cli_poolsize_t i = 0; i < cli->cmd_pool_size && !taken; i++) {
     const cli_cmd_struct_t *cmd = &cli->cmd_pool[i];
     if (i != ignore && CLI_CMD_IS_IN_USE(cmd) && cli_same_namespace(cmd->parent, parent) &&
-        (cmd->mode == mode || cmd->mode == CLI_MODE_ANY || mode == CLI_MODE_ANY)) {
+        (cli_mode_includes(cmd->mode, mode) || cli_mode_includes(mode, cmd->mode))) {
       taken = cli_cmd_exact(cmd, name);
     }
   }

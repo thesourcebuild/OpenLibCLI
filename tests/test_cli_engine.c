@@ -5544,6 +5544,74 @@ static void test_enable_submenu_hides_top_level(void) {
   TEST_END();
 }
 
+static void test_exec_commands_in_privileged_exec(void) {
+  TEST_START("exec_commands_in_privileged_exec");
+  session_new();
+  session_start();
+
+  /* 'calc' is registered for exec mode: privileged exec runs it too. */
+  type("enable\r");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_ENABLE);
+  ASSERT_EQ(s_cli.nav_depth, 1);
+  out_clear();
+  type("?");
+  ASSERT_OUT("  calc ");
+  ASSERT_OUT("  disable ");
+  type("\x15");
+  type("calc\r");
+  ASSERT_TRUE(s_cli.context == s_h_calc);
+  type("exit\r");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_ENABLE);
+
+  /* 'enable' while privileged changes nothing. */
+  type("enable\r");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_ENABLE);
+  ASSERT_EQ(s_cli.nav_depth, 1);
+
+  /* One keyword per command across exec and privileged exec. */
+  ASSERT_EQ(cli_add_command(&s_cli, CLI_CMD_ROOT, "calc", cmd_name, CLI_PRIV_USER,
+                            CLI_MODE_ENABLE, ""),
+            CLI_CMD_INVALID);
+  TEST_END();
+}
+
+static void test_end_in_config_submode(void) {
+  cli_cmd_handle_t h;
+
+  TEST_START("end_in_config_submode");
+  session_new();
+  /* An application's own configuration sub-mode, entered from config mode. */
+  h = cli_add_command(&s_cli, CLI_CMD_ROOT, "iface", cmd_interface, CLI_PRIV_PRIVILEGED,
+                      CLI_MODE_CONFIG, "");
+  (void)cli_add_command(&s_cli, h, "shutdown", cmd_name, CLI_PRIV_PRIVILEGED, TEST_MODE_IF, "");
+  session_start();
+
+  type("enable\r");
+  type("configure\r");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_CONFIG);
+  type("iface\r");
+  ASSERT_EQ(cli_get_mode(&s_cli), TEST_MODE_IF);
+  ASSERT_EQ(s_cli.context, h);
+  out_clear();
+  type("?");
+  ASSERT_OUT("shutdown");
+#if CLI_SUBMENU_LISTS_BUILTINS
+  ASSERT_OUT("  end ");
+#endif
+  type("\x15");
+  type("end\r");
+  ASSERT_EQ(cli_get_mode(&s_cli), CLI_MODE_ENABLE);
+  ASSERT_EQ(s_cli.context, CLI_CMD_ROOT);
+
+  /* A mode entered from exec, not from config: no 'end'. */
+  type("disable\r");
+  type("calc\r");
+  out_clear();
+  type("end\r");
+  ASSERT_OUT("% Unknown command: end");
+  TEST_END();
+}
+
 static void test_builtin_submenu_navigation(void) {
   cli_cmd_handle_t usage;
 
@@ -6253,6 +6321,8 @@ int main(void) {
   RUN_SUITE(test_top_level_unchanged);
   RUN_SUITE(test_submenu_takes_builtin_keywords);
   RUN_SUITE(test_enable_submenu_hides_top_level);
+  RUN_SUITE(test_exec_commands_in_privileged_exec);
+  RUN_SUITE(test_end_in_config_submode);
   RUN_SUITE(test_builtin_submenu_navigation);
   RUN_SUITE(test_exec_runs_at_current_level);
   RUN_SUITE(test_embedded_demo_registration);

@@ -162,7 +162,8 @@ extern "C" {
 /** @brief Parent for a top-level command: it works at the top level only. */
 #define CLI_CMD_ROOT (-2)
 
-/** @brief Parent for a built-in (@c exit, @c help, ...): it works at every level. */
+/** @brief Parent for a built-in (@c exit, @c help, ...): it works at every level; one for a
+ *         mode also in every level entered from it (@c end in a config sub-mode). */
 #define CLI_CMD_BUILTIN (-3)
 
 /* Return Codes -------------------------------------------------------------------------*/
@@ -206,7 +207,7 @@ extern "C" {
 
 #define CLI_MODE_ANY       ((cli_mode_t)0)  /**< Match every mode. */
 #define CLI_MODE_EXEC      ((cli_mode_t)1)  /**< Unprivileged exec mode. */
-#define CLI_MODE_ENABLE    ((cli_mode_t)2)  /**< Privileged exec ("enable") mode. */
+#define CLI_MODE_ENABLE    ((cli_mode_t)2)  /**< Privileged exec: also runs exec commands. */
 #define CLI_MODE_CONFIG    ((cli_mode_t)3)  /**< Global configuration mode. */
 #define CLI_MODE_USER_BASE ((cli_mode_t)20) /**< First available user-defined mode index. */
 

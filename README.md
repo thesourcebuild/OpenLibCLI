@@ -591,6 +591,8 @@ leaves it out, as it costs two pointers per command node).
 | `CLI_MODE_CONFIG` | 3 | `router(config)#` |
 | `CLI_MODE_USER_BASE` | 20 | First user-defined mode |
 
+As on Cisco IOS, privileged exec (`CLI_MODE_ENABLE`) also runs the commands registered for `CLI_MODE_EXEC`, so one keyword can't be registered for both.
+
 #### Custom modes
 
 ```c
@@ -603,7 +605,7 @@ cli_set_mode_name(cli, MODE_INTERFACE, "config-if");
 cli_set_mode(cli, MODE_INTERFACE);
 ```
 
-Navigation is stack based: entering a mode (or a submenu) saves the current mode and submenu, and the built-in `exit` returns to exactly that level. Calling `cli_set_mode()` with a mode that is already on the stack (for example `end` → `CLI_MODE_ENABLE`) returns to that level. Leaving `CLI_MODE_ENABLE` drops privilege to `CLI_PRIV_USER`; at the login floor `exit` applies the configured exit policy. The stack holds up to `CLI_MAX_CONTEXT_DEPTH` levels — `cli_set_mode()` returns `CLI_ERR_NOMEM` when it is full.
+Navigation is stack based: entering a mode (or a submenu) saves the current mode and submenu, and the built-in `exit` returns to exactly that level. Calling `cli_set_mode()` with a mode that is already on the stack (for example `end` → `CLI_MODE_ENABLE`) returns to that level. Leaving `CLI_MODE_ENABLE` drops privilege to `CLI_PRIV_USER`; at the login floor `exit` applies the configured exit policy. A built-in registered for a mode works in every level entered from that mode too: `end` works in `MODE_INTERFACE` when it was entered from config mode. The stack holds up to `CLI_MAX_CONTEXT_DEPTH` levels — `cli_set_mode()` returns `CLI_ERR_NOMEM` when it is full.
 
 ---
 
@@ -801,10 +803,10 @@ These are registered by calling `cli_add_builtin_cmds(cli)`. As on Cisco IOS, `q
 | --- | --- | --- | --- | --- |
 | `exit` | every level | any | user | Leave current mode; quit if already in exec |
 | `quit` | top level | any | user | End the session |
-| `enable` | top level | exec | user | Enter privileged mode (prompts for secret if set) |
+| `enable` | top level | exec (no effect in enable) | user | Enter privileged mode (prompts for secret if set) |
 | `disable` | top level | enable | privileged | Return to user exec mode |
 | `configure` | top level | enable | privileged | Enter global config mode |
-| `end` | every level | config | privileged | Return to privileged exec mode |
+| `end` | every level | config, and modes entered from it | privileged | Return to privileged exec mode |
 | `help` | every level | any | user | Show available commands |
 | `usage` | every level | any | user | Usage and quick-start topics (submenu) |
 | `usage commands` | every level | any | user | Show common command usage |
