@@ -709,6 +709,32 @@ static void test_strtol_parse_double(void) {
 }
 
 /*=======================================================================================
+ * Operand Check Tests
+ *=======================================================================================*/
+
+static void test_operand_fits_int32(void) {
+  TEST_START("operand_fits_int32");
+
+  ASSERT_TRUE(operand_fits_int32("0"));
+  ASSERT_TRUE(operand_fits_int32("+7"));
+  ASSERT_TRUE(operand_fits_int32("2147483647"));
+  ASSERT_TRUE(operand_fits_int32("-2147483648"));
+  ASSERT_TRUE(operand_fits_int32("0002147483647")); /* leading zeros do not count */
+
+  ASSERT_FALSE(operand_fits_int32("2147483648"));
+  ASSERT_FALSE(operand_fits_int32("-2147483649"));
+  ASSERT_FALSE(operand_fits_int32("99999999999"));
+  ASSERT_FALSE(operand_fits_int32("12abc"));
+  ASSERT_FALSE(operand_fits_int32(" 12"));
+  ASSERT_FALSE(operand_fits_int32("12 "));
+  ASSERT_FALSE(operand_fits_int32("0x10"));
+  ASSERT_FALSE(operand_fits_int32(""));
+  ASSERT_FALSE(operand_fits_int32("-"));
+  ASSERT_FALSE(operand_fits_int32("+-1"));
+  TEST_END();
+}
+
+/*=======================================================================================
  * Format Function Tests
  *=======================================================================================*/
 
@@ -993,6 +1019,7 @@ int main(void) {
   RUN_SUITE(test_strtol_parse_i8);
   RUN_SUITE(test_strtol_parse_float);
   RUN_SUITE(test_strtol_parse_double);
+  RUN_SUITE(test_operand_fits_int32);
 
   /* Formatters */
   printf("\n--- formatters ---\n");

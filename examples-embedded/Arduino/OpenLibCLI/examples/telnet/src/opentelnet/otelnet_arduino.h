@@ -20,10 +20,10 @@
  * **Connections** get no Nagle delay (except on the UNO R4, whose core can't turn it off) and
  * TCP keepalive where the core offers it (ESP32, Pico W), so a client that vanished is dropped.
  *
- * **One session at a time** (@c otelnet_arduino_server_t): the server begins listening once
- * the network is up (again every @c OTELNET_ARDUINO_SERVER_RETRY_MS while it doesn't take); a
- * client that comes while the session's client is still connected is turned away, and one
- * that comes after it has gone takes the session over.
+ * **One session at a time** (@c otelnet_arduino_server_t): polled while the network is up,
+ * the server begins listening (again every @c OTELNET_ARDUINO_SERVER_RETRY_MS while it doesn't
+ * take); a client that comes while the session's client is still connected is turned away,
+ * and one that comes after it has gone takes the session over.
  * @code
  *   static WiFiServer s_wifi_server(2323);
  *   static otelnet_arduino_server_t s_server;
@@ -34,8 +34,8 @@
  *     otelnet_arduino_server_init(&s_server, &s_wifi_server);
  *   }
  *   void loop() {
- *     if (otelnet_arduino_server_poll(&s_server, WiFi.status() == WL_CONNECTED, &s_conn) ==
- *         OTELNET_ARDUINO_CONNECTED) {
+ *     if (WiFi.status() == WL_CONNECTED &&
+ *         otelnet_arduino_server_poll(&s_server, &s_conn) == OTELNET_ARDUINO_CONNECTED) {
  *       otelnet_arduino_attach(&s_conn, &s_srv.t, &io);
  *       (void)otelnet_server_init(&s_srv, &io, &s_mem);
  *       (void)otelnet_server_negotiate(&s_srv);
@@ -185,12 +185,10 @@ void otelnet_arduino_server_init(otelnet_arduino_server_t *s, WiFiServer *server
 
 /**
  * @brief Run the server's rule (see the file's description); call it on every pass of
- *        @c loop(). @p network_up says whether the network is connected (the server begins
- *        only then); @p conn is the session's connection.
+ *        @c loop() while the network is up. @p conn is the session's connection.
  * @return One of @c OTELNET_ARDUINO_NONE ... @c OTELNET_ARDUINO_REFUSED.
  */
-int32_t otelnet_arduino_server_poll(otelnet_arduino_server_t *s, bool network_up,
-                                    otelnet_arduino_conn_t *conn);
+int32_t otelnet_arduino_server_poll(otelnet_arduino_server_t *s, otelnet_arduino_conn_t *conn);
 
 #endif /* OTELNET_ARDUINO_H */
 

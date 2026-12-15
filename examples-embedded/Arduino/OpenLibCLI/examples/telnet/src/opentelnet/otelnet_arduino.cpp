@@ -138,8 +138,7 @@ void otelnet_arduino_server_init(otelnet_arduino_server_t *s, WiFiServer *server
   }
 }
 
-int32_t otelnet_arduino_server_poll(otelnet_arduino_server_t *s, bool network_up,
-                                    otelnet_arduino_conn_t *conn) {
+int32_t otelnet_arduino_server_poll(otelnet_arduino_server_t *s, otelnet_arduino_conn_t *conn) {
   int32_t rc = OTELNET_ARDUINO_NONE;
 
   if (s != NULL && s->server != NULL && conn != NULL) {
@@ -149,8 +148,7 @@ int32_t otelnet_arduino_server_poll(otelnet_arduino_server_t *s, bool network_up
       /* Bound to any address, so it keeps listening across reconnections. Each core's server
        * says whether begin() took; on the UNO R4 a module that doesn't answer leaves it
        * unopened (WiFiServer.cpp), so it is begun again after a while. */
-      if (network_up &&
-          (!s->tried || ((uint32_t)(now - s->try_ms) >= OTELNET_ARDUINO_SERVER_RETRY_MS))) {
+      if (!s->tried || ((uint32_t)(now - s->try_ms) >= OTELNET_ARDUINO_SERVER_RETRY_MS)) {
         s->tried = true;
         s->try_ms = now;
         s->server->begin();

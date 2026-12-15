@@ -419,6 +419,19 @@ OPENLIBCLI_API bool strtol_parse_double(const char *s, double *out);
 /** @} */
 
 /*=======================================================================================
+ * Public Function Prototypes — operand check before sscanf()
+ *=======================================================================================*/
+
+/**
+ * @brief Check an operand before @c sscanf() reads it as an @c int32_t: @c sscanf() neither
+ *        rejects trailing text nor reports a value out of range (C leaves that undefined).
+ *
+ * @param[in] s  NUL-terminated string.
+ * @return true for an optional sign and 1 to 10 digits whose value fits in @c int32_t.
+ */
+OPENLIBCLI_API bool operand_fits_int32(const char *s);
+
+/*=======================================================================================
  * Public Function Prototypes — integer / hex formatting (zero libc)
  *=======================================================================================*/
 

@@ -15,9 +15,10 @@
 
 /* The boards with a wifi_conn_mgr port: the Arduino ESP32 core 3.0 or later, arduino-pico on
  * the Pico W / Pico 2 W, and the UNO R4 WiFi. */
-#if !(defined(ARDUINO_ARCH_ESP32) || (defined(ARDUINO_ARCH_RP2040) && !defined(ARDUINO_ARCH_MBED)) || \
-      defined(ARDUINO_UNOWIFIR4))
-#error "The Telnet sketch runs on an ESP32 (Arduino ESP32 core 3.0 or later), a Pico W / Pico 2 W (arduino-pico) or an UNO R4 WiFi."
+#if !(defined(ARDUINO_ARCH_ESP32) ||                                                               \
+      (defined(ARDUINO_ARCH_RP2040) && !defined(ARDUINO_ARCH_MBED)) || defined(ARDUINO_UNOWIFIR4))
+#error                                                                                             \
+    "The Telnet sketch runs on an ESP32 (Arduino ESP32 core 3.0 or later), a Pico W / Pico 2 W (arduino-pico) or an UNO R4 WiFi."
 #endif
 
 /*=======================================================================================
@@ -40,7 +41,7 @@
 #endif
 
 //>! UNCOMMENT:: If you want to use your own configuration 'cli_config' present in your sketch dir.
-// Note: The use of "" instead of <> 
+// Note: The use of "" instead of <>
 // #include "cli_config.h"
 
 #include <cli_version.h>
@@ -67,12 +68,12 @@
 #endif
 
 /** Uncomment exactly one: */
-#define CLI_PARSE_BACKEND_HANDROLLED  1
-#define CLI_PARSE_BACKEND_STRTOL      2
-#define CLI_PARSE_BACKEND_SSCANF      3
+#define CLI_PARSE_BACKEND_HANDROLLED 1
+#define CLI_PARSE_BACKEND_STRTOL     2
+#define CLI_PARSE_BACKEND_SSCANF     3
 
 /** Select active backend here: */
-#define CLI_PARSE_BACKEND  CLI_PARSE_BACKEND_HANDROLLED
+#define CLI_PARSE_BACKEND CLI_PARSE_BACKEND_HANDROLLED
 
 /* 'add <a> + <b>' is four words: it needs CLI_MAX_ARGS >= 5 (the AVR profile allows 3). */
 #if CLI_MAX_ARGS >= 5
@@ -85,35 +86,37 @@
 
 /** @brief LED the led command drives: the board's LED_BUILTIN, or a fallback pin. */
 #if defined(ARDUINO_ARCH_STM32)
-  /* STM32duino defines LED_BUILTIN for every board: an unconnected pin (PNUM_NOT_DEFINED)
-   * on a generic one, which then gets PA5 (the Nucleo-64 LED). */
-  #define LED_PIN ((LED_BUILTIN != PNUM_NOT_DEFINED) ? LED_BUILTIN : PA5)
+/* STM32duino defines LED_BUILTIN for every board: an unconnected pin (PNUM_NOT_DEFINED)
+ * on a generic one, which then gets PA5 (the Nucleo-64 LED). */
+#define LED_PIN ((LED_BUILTIN != PNUM_NOT_DEFINED) ? LED_BUILTIN : PA5)
 #elif defined(STM32) || defined(STM32F1)
-  #define LED_PIN PA5   // STM32 Nucleo F103RB: LED on GPIOA pin 5
+#define LED_PIN PA5 // STM32 Nucleo F103RB: LED on GPIOA pin 5
 #elif (defined(ESP32) || defined(ARDUINO_ARCH_ESP32)) && defined(LED_BUILTIN)
-  #define LED_PIN LED_BUILTIN // the board's LED; digitalWrite() also drives an RGB one (S3/C3/C6 DevKits)
-#elif defined(ESP32) || defined(ARDUINO_ARCH_ESP32) || defined(ESP8266) || defined(ARDUINO_ARCH_ESP8266)
-  #define LED_PIN 2    // ESP32/ESP8266 Dev Module: LED on GPIO2
+#define LED_PIN                                                                                    \
+  LED_BUILTIN // the board's LED; digitalWrite() also drives an RGB one (S3/C3/C6 DevKits)
+#elif defined(ESP32) || defined(ARDUINO_ARCH_ESP32) || defined(ESP8266) ||                         \
+    defined(ARDUINO_ARCH_ESP8266)
+#define LED_PIN 2 // ESP32/ESP8266 Dev Module: LED on GPIO2
 #else
-  #ifndef LED_BUILTIN
-  #define LED_BUILTIN 13
-  #endif
-  #define LED_PIN LED_BUILTIN
+#ifndef LED_BUILTIN
+#define LED_BUILTIN 13
+#endif
+#define LED_PIN LED_BUILTIN
 #endif
 
 /** @brief Pin levels that light and clear the LED. The Blue Pill and Black Pill boards and the
  * ESP8266 modules (GPIO2) wire it from 3.3 V to the pin: a low pin lights it. */
-#if defined(ARDUINO_ARCH_ESP8266) ||                                                          \
-    defined(ARDUINO_BLUEPILL_F103C6) || defined(ARDUINO_BLUEPILL_F103C8) ||                   \
-    defined(ARDUINO_BLUEPILL_F103CB) || defined(ARDUINO_BLACKPILL_F103C8) ||                   \
-    defined(ARDUINO_BLACKPILL_F103CB) || defined(ARDUINO_BLACKPILL_F303CC) ||                  \
-    defined(ARDUINO_BLACKPILL_F401CC) || defined(ARDUINO_BLACKPILL_F401CE) ||                  \
-    defined(ARDUINO_BLACKPILL_F411CE) || defined(ARDUINO_BLACKPILL_F411CE_8M)
-  #define LED_LEVEL_ON  LOW
-  #define LED_LEVEL_OFF HIGH
+#if defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_BLUEPILL_F103C6) ||                           \
+    defined(ARDUINO_BLUEPILL_F103C8) || defined(ARDUINO_BLUEPILL_F103CB) ||                        \
+    defined(ARDUINO_BLACKPILL_F103C8) || defined(ARDUINO_BLACKPILL_F103CB) ||                      \
+    defined(ARDUINO_BLACKPILL_F303CC) || defined(ARDUINO_BLACKPILL_F401CC) ||                      \
+    defined(ARDUINO_BLACKPILL_F401CE) || defined(ARDUINO_BLACKPILL_F411CE) ||                      \
+    defined(ARDUINO_BLACKPILL_F411CE_8M)
+#define LED_LEVEL_ON  LOW
+#define LED_LEVEL_OFF HIGH
 #else
-  #define LED_LEVEL_ON  HIGH
-  #define LED_LEVEL_OFF LOW
+#define LED_LEVEL_ON  HIGH
+#define LED_LEVEL_OFF LOW
 #endif
 
 #ifndef CLI_WIFI_SSID
@@ -146,15 +149,15 @@
 #if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_MBED) ||  \
     defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_RP2350) || defined(ARDUINO_ARCH_STM32) || \
     defined(__arm__)
-  #define DEMO_HAS_BOARD_RESET 1
+#define DEMO_HAS_BOARD_RESET 1
 #else
-  #define DEMO_HAS_BOARD_RESET 0
+#define DEMO_HAS_BOARD_RESET 0
 #endif
 
 /** @brief MOTD banner displayed by the Arduino telnet demo session. */
 #define CLI_DEMO_BANNER_TELNET                                                                     \
   "************************************************************\r\n"                               \
-  "*             OpenLibCLI  --  Telnet Transport             *\r\n"                                \
+  "*             OpenLibCLI  --  Telnet Transport             *\r\n"                               \
   "*         Pure-C, 100% Static Allocation CLI Engine        *\r\n"                               \
   "************************************************************"
 
@@ -209,11 +212,14 @@ static uint32_t wifi_radio_restarts(void);
 static void wifi_event(void *user, const wifi_conn_mgr_event_t *event);
 static void telnet_server_poll(void);
 
-static int8_t cmd_show_version(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
+static int8_t cmd_show_version(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
+                               const char *argv[]);
 static int8_t cmd_led(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
 static int8_t cmd_reboot(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
-static int8_t cmd_calculator(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
-static int8_t cmd_arithmetic(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
+static int8_t cmd_calculator(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
+                             const char *argv[]);
+static int8_t cmd_arithmetic(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
+                             const char *argv[]);
 static int8_t cmd_add(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
 static int8_t cmd_sub(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]);
 static void cli_register_commands(cli_struct_t *cli);
@@ -221,17 +227,17 @@ static void cli_register_commands(cli_struct_t *cli);
 static void telnet_demo_setup(void);
 static void telnet_demo_poll(void);
 static void telnet_demo_shutdown(void);
-#if DEMO_HAS_BOARD_RESET
-static void board_reset(void);
-#endif
 
 static uint32_t arduino_now_sec(void *ctx);
 #if CLI_ENABLE_TIMMING_STATS
 static uint32_t arduino_micros(void *ctx);
 #endif
 
-
 static bool parse_operand(const char *s, int32_t *out);
+
+#if DEMO_HAS_BOARD_RESET
+static void board_reset(void);
+#endif
 
 /*=======================================================================================
  * Public Functions
@@ -282,8 +288,10 @@ void loop(void) {
   /* Limits its own rate: on most passes it only reads the clock. */
   (void)wifi_conn_mgr_poll(&s_wifi);
 
-  /* Until WiFi connects the server is not started: there is nothing to accept. */
-  telnet_server_poll();
+  /* The server runs while WiFi is connected: without it there is nothing to accept. */
+  if (wifi_conn_mgr_is_connected(&s_wifi)) {
+    telnet_server_poll();
+  }
 
   if (s_client_active && (wifi_radio_restarts() != s_session_restarts)) {
     /* A radio restart since the session began: its connection is gone, so the session ends
@@ -331,37 +339,6 @@ static uint32_t wifi_radio_restarts(void) {
   return status.counters.radio_restarts;
 }
 
-/* The Telnet server (OpenTelnet's): it listens while WiFi is connected, bound to any address,
- * so it keeps listening across reconnections. A client that comes while the session's client
- * is still connected is turned away; one that comes after it has gone takes the session over
- * (the port has then closed the old connection, and the new client is on s_conn). */
-static void telnet_server_poll(void) {
-  switch (otelnet_arduino_server_poll(&s_server, wifi_conn_mgr_is_connected(&s_wifi), &s_conn)) {
-    case OTELNET_ARDUINO_LISTENING:
-      Serial.print("Telnet server listening on port ");
-      Serial.println((uint16_t)CLI_TELNET_PORT);
-      break;
-    case OTELNET_ARDUINO_NOT_LISTENING:
-      Serial.println("Telnet server did not start: trying again shortly.");
-      break;
-    case OTELNET_ARDUINO_CONNECTED:
-      if (s_client_active) {
-        cli_done(&s_cli); /* the old session; its connection is already closed */
-      }
-      telnet_demo_setup();
-      s_client_active = true;
-      s_session_restarts = wifi_radio_restarts();
-      Serial.println("Telnet client connected.");
-      break;
-    case OTELNET_ARDUINO_REFUSED:
-      Serial.println("Rejected second Telnet client.");
-      break;
-    default:
-      /* Nothing new. */
-      break;
-  }
-}
-
 /* The manager's events: the log line, the address once connected, and what a radio restart
  * undoes. Runs inside wifi_conn_mgr_poll(), in loop(). */
 static void wifi_event(void *user, const wifi_conn_mgr_event_t *event) {
@@ -381,28 +358,28 @@ static void wifi_event(void *user, const wifi_conn_mgr_event_t *event) {
   Serial.println();
 
   switch (event->id) {
-    case WIFI_CONN_MGR_EVENT_CONNECTED:
-      Serial.print("WiFi connected. IP: ");
-      Serial.println(WiFi.localIP());
-      break;
-    case WIFI_CONN_MGR_EVENT_RADIO_RESTARTED:
+  case WIFI_CONN_MGR_EVENT_CONNECTED:
+    Serial.print("WiFi connected. IP: ");
+    Serial.println(WiFi.localIP());
+    break;
+  case WIFI_CONN_MGR_EVENT_RADIO_RESTARTED:
 #if defined(ARDUINO_UNOWIFIR4)
-      /* +SOFTRESETWIFI deleted the server on the module, and begin() does nothing while the
-       * library still holds its old socket: end() lets it go, so loop() begins the server
-       * again once connected. */
-      s_telnet_server.end();
+    /* +SOFTRESETWIFI deleted the server on the module, and begin() does nothing while the
+     * library still holds its old socket: end() lets it go, so loop() begins the server
+     * again once connected. */
+    s_telnet_server.end();
 #endif
-      /* On the Pico W the LED is a pin of the WiFi chip, which the restart powered off. */
-      digitalWrite(LED_PIN, s_led_on ? LED_LEVEL_ON : LED_LEVEL_OFF);
-      break;
-    default:
-      /* Logged only. */
-      break;
+    /* On the Pico W the LED is a pin of the WiFi chip, which the restart powered off. */
+    digitalWrite(LED_PIN, s_led_on ? LED_LEVEL_ON : LED_LEVEL_OFF);
+    break;
+  default:
+    /* Logged only. */
+    break;
   }
 }
 
-
-static int8_t cmd_show_version(cli_struct_t *cli, const char *cmd, cli_argc_t argc, const char *argv[]) {
+static int8_t cmd_show_version(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
+                               const char *argv[]) {
   (void)cmd;
   (void)argc;
   (void)argv;
@@ -532,20 +509,20 @@ static void cli_register_commands(cli_struct_t *cli) {
   cli_cmd_handle_t h_arith;
 
   cli_register_command(cli, CLI_CMD_BUILTIN, "exit", cli_cmd_builtin_exit, CLI_PRIV_USER,
-                  CLI_MODE_ANY, "Exit");
+                       CLI_MODE_ANY, "Exit");
   cli_register_command(cli, CLI_CMD_ROOT, "quit", cli_cmd_builtin_quit, CLI_PRIV_USER, CLI_MODE_ANY,
-                  "Quit");
+                       "Quit");
   cli_register_command(cli, CLI_CMD_ROOT, "logout", cli_cmd_builtin_quit, CLI_PRIV_USER,
-                  CLI_MODE_ANY, "Log out");
+                       CLI_MODE_ANY, "Log out");
 
   cli_register_command(cli, CLI_CMD_BUILTIN, "help", cli_cmd_builtin_help, CLI_PRIV_USER,
-                  CLI_MODE_ANY, "Help");
+                       CLI_MODE_ANY, "Help");
 #if CLI_ENABLE_HISTORY
   cli_register_command(cli, CLI_CMD_BUILTIN, "history", cli_cmd_builtin_history, CLI_PRIV_USER,
-                  CLI_MODE_ANY, "History");
+                       CLI_MODE_ANY, "History");
 #endif
 
-//>! Uncomment on ANSI/VT100 compatabile terminal like PuTTY
+  //>! Uncomment on ANSI/VT100 compatabile terminal like PuTTY
   if (cli->ansi_supported == true) {
     h_clear = cli_add_command(cli, CLI_CMD_BUILTIN, CLI_STR("clear"), cli_cmd_builtin_clear_screen,
                               CLI_PRIV_USER, CLI_MODE_ANY, CLI_STR("Clear screen"));
@@ -556,8 +533,8 @@ static void cli_register_commands(cli_struct_t *cli) {
 #endif
   }
 
-  h_show = cli_register_command(cli, CLI_CMD_ROOT, "show", NULL, CLI_PRIV_USER,
-                                                  CLI_MODE_ANY, "Show info");
+  h_show = cli_register_command(cli, CLI_CMD_ROOT, "show", NULL, CLI_PRIV_USER, CLI_MODE_ANY,
+                                "Show info");
   cli_register_command(cli, h_show, "version", cmd_show_version, CLI_PRIV_USER, CLI_MODE_ANY,
                        "Version");
   (void)wifi_conn_mgr_cli_register(cli, h_show, &s_wifi);
@@ -569,13 +546,44 @@ static void cli_register_commands(cli_struct_t *cli) {
                        "Reset the system");
 
   h_calc = cli_register_command(cli, CLI_CMD_ROOT, "calc", cmd_calculator, CLI_PRIV_USER,
-                                 CLI_MODE_ANY, "Enter calc menu");
-  h_arith = cli_register_command(cli, h_calc, "arith", cmd_arithmetic, CLI_PRIV_USER,
-                                  CLI_MODE_ANY, "Enter arithmetic submenu");
+                                CLI_MODE_ANY, "Enter calc menu");
+  h_arith = cli_register_command(cli, h_calc, "arith", cmd_arithmetic, CLI_PRIV_USER, CLI_MODE_ANY,
+                                 "Enter arithmetic submenu");
   cli_register_command(cli, h_arith, "add", cmd_add, CLI_PRIV_USER, CLI_MODE_ANY,
                        "Add two numbers (add <a> <b>)");
   cli_register_command(cli, h_arith, "sub", cmd_sub, CLI_PRIV_USER, CLI_MODE_ANY,
                        "Subtract two numbers (sub <a> <b>)");
+}
+
+/* The Telnet server (OpenTelnet's): it listens while WiFi is connected, bound to any address,
+ * so it keeps listening across reconnections. A client that comes while the session's client
+ * is still connected is turned away; one that comes after it has gone takes the session over
+ * (the port has then closed the old connection, and the new client is on s_conn). */
+static void telnet_server_poll(void) {
+  switch (otelnet_arduino_server_poll(&s_server, &s_conn)) {
+  case OTELNET_ARDUINO_LISTENING:
+    Serial.print("Telnet server listening on port ");
+    Serial.println((uint16_t)CLI_TELNET_PORT);
+    break;
+  case OTELNET_ARDUINO_NOT_LISTENING:
+    Serial.println("Telnet server did not start: trying again shortly.");
+    break;
+  case OTELNET_ARDUINO_CONNECTED:
+    if (s_client_active) {
+      cli_done(&s_cli); /* the old session; its connection is already closed */
+    }
+    telnet_demo_setup();
+    s_client_active = true;
+    s_session_restarts = wifi_radio_restarts();
+    Serial.println("Telnet client connected.");
+    break;
+  case OTELNET_ARDUINO_REFUSED:
+    Serial.println("Rejected second Telnet client.");
+    break;
+  default:
+    /* Nothing new. */
+    break;
+  }
 }
 
 static void telnet_demo_setup(void) {
@@ -594,7 +602,8 @@ static void telnet_demo_setup(void) {
   platform.micros_ctx = NULL;
 #endif
 
-  cli_init(&s_cli, "router", &s_transport, &platform, s_cmd_pool, (sizeof(s_cmd_pool) / sizeof(s_cmd_pool[0])));
+  cli_init(&s_cli, "router", &s_transport, &platform, s_cmd_pool,
+           (sizeof(s_cmd_pool) / sizeof(s_cmd_pool[0])));
   /* The client's window width (NAWS) goes to the line editor, also after a resize. */
   cli_transport_telnet_set_session(&s_telnet, &s_cli);
 
@@ -653,23 +662,6 @@ static void telnet_demo_poll(void) {
   }
 }
 
-#if DEMO_HAS_BOARD_RESET
-/**
- * @brief Reset the board, with the reset its core offers.
- */
-static void board_reset(void) {
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_ESP8266)
-  ESP.restart();
-#elif defined(ARDUINO_ARCH_MBED)
-  NVIC_SystemReset(); /* mbed cores (also the mbed RP2040 one, which defines ARDUINO_ARCH_RP2040) */
-#elif defined(ARDUINO_ARCH_RP2040)
-  rp2040.reboot(); /* Arduino-Pico core */
-#else
-  NVIC_SystemReset(); /* RP2350, STM32 and the other Arm cores */
-#endif
-}
-#endif
-
 static void telnet_demo_shutdown(void) {
   /* The session is over: drop the connection too, so the client is not left hanging and
    * the next client is accepted. */
@@ -691,31 +683,9 @@ static uint32_t arduino_micros(void *ctx) {
 }
 #endif
 
-#if CLI_PARSE_BACKEND == CLI_PARSE_BACKEND_SSCANF
-/* sscanf() neither rejects trailing text nor reports a value out of range (C leaves that
- * conversion undefined): the operand is checked first. True for an optional sign and
- * 1 to 10 digits whose value fits in int32_t. */
-static bool operand_fits_int32(const char *s) {
-  const char *digits = (*s == '+' || *s == '-') ? s + 1 : s;
-  size_t count;
-  bool ok;
-
-  while (digits[0] == '0' && digits[1] != '\0') {
-    digits++; /* leading zeros do not count */
-  }
-  count = strspn(digits, "0123456789");
-  ok = (count > 0U && digits[count] == '\0');
-  if (ok && count == 10U) {
-    ok = (strcmp(digits, (*s == '-') ? "2147483648" : "2147483647") <= 0);
-  } else if (count > 10U) {
-    ok = false;
-  }
-  return ok;
-}
-#endif
-
 /* Parse one operand with the selected backend: false when it is not a whole number in
- * the int32_t range (nothing is stored then). */
+ * the int32_t range (nothing is stored then). The sscanf() backend checks neither: it
+ * reads "12abc" as 12, and a value out of range is the C library's. */
 static bool parse_operand(const char *s, int32_t *out) {
   bool ok;
 
@@ -724,11 +694,28 @@ static bool parse_operand(const char *s, int32_t *out) {
 #elif CLI_PARSE_BACKEND == CLI_PARSE_BACKEND_STRTOL
   ok = strtol_parse_i32(s, out);
 #else
-  ok = operand_fits_int32(s) && (cli_sscanf(s, "%" SCNd32, out) == 1);
+  ok = (cli_sscanf(s, "%" SCNd32, out) == 1);
 #endif
 
   return ok;
 }
+
+#if DEMO_HAS_BOARD_RESET
+/**
+ * @brief Reset the board, with the reset its core offers.
+ */
+static void board_reset(void) {
+#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_ESP8266)
+  ESP.restart();
+#elif defined(ARDUINO_ARCH_MBED)
+  NVIC_SystemReset(); /* mbed cores (also the mbed RP2040 one, which defines ARDUINO_ARCH_RP2040) */
+#elif defined(ARDUINO_ARCH_RP2040)
+  rp2040.reboot(); /* Arduino-Pico core */
+#else
+  NVIC_SystemReset(); /* RP2350, STM32 and the other Arm cores */
+#endif
+}
+#endif
 
 #endif
 

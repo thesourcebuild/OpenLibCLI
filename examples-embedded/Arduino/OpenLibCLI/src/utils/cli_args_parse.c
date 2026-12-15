@@ -7,6 +7,7 @@
  *     converted by strtod / strtof (parse_*)
  *   - strtol/strtoul/strtoll/strtoull/strtof/strtod wrapped parsers (strtol_parse_*)
  *   - integer and hex formatters (format_*) — no sprintf dependency
+ *   - an int32_t operand check before sscanf() (operand_fits_int32)
  *
  *
  * @copyright Copyright (c) 2026 thesourcebuild and Muhammad Hassaan Shah
@@ -19,6 +20,7 @@
  *=======================================================================================*/
 
 #include <stdlib.h>
+#include <string.h>
 #include <errno.h>
 #include <limits.h>
 #include <float.h>
@@ -642,6 +644,27 @@ int format_bytes(char *buf, int size, const uint8_t *data, uint16_t len) {
     }
   }
   return pos;
+}
+
+/* sscanf() neither rejects trailing text nor reports a value out of range (C leaves that
+ * conversion undefined): the operand is checked first. True for an optional sign and
+ * 1 to 10 digits whose value fits in int32_t. */
+bool operand_fits_int32(const char *s) {
+  const char *digits = (*s == '+' || *s == '-') ? s + 1 : s;
+  size_t count;
+  bool ok;
+
+  while (digits[0] == '0' && digits[1] != '\0') {
+    digits++; /* leading zeros do not count */
+  }
+  count = strspn(digits, "0123456789");
+  ok = (count > 0U && digits[count] == '\0');
+  if (ok && count == 10U) {
+    ok = (strcmp(digits, (*s == '-') ? "2147483648" : "2147483647") <= 0);
+  } else if (count > 10U) {
+    ok = false;
+  }
+  return ok;
 }
 
 /*=======================================================================================
