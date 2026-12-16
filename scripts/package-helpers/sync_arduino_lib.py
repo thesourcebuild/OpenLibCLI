@@ -11,7 +11,7 @@ Steps, each only when the previous ones succeeded:
    the version file.
 2. The checks that need nothing written: the version file's format, cli/cli_version.h,
    one version field each in the Arduino library's library.properties and library.json,
-   and the wifi_conn_mgr and opentelnet submodules being checked out.
+   and the openwifilink and opentelnet submodules being checked out.
 3. examples-embedded/Arduino/OpenLibCLI/src mirrors cli/ with the config swap (the
    embedded configuration as config/cli_config.h).
 4. The Arduino library's library.properties and library.json get the version (only the

@@ -230,7 +230,7 @@ Listens on TCP port **2323** by default, accepts one client at a time, and serve
 ### 3 — Embedded (STM32 / ESP32 / RPI PICO / AVR / ARDUINO)
 
 See the [`examples-embedded/`](examples-embedded) directory for microcontrollers demos. The
-Telnet demos use the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) library
+Telnet demos use the [OpenWiFiLink](https://github.com/thesourcebuild/OpenWiFiLink) library
 and OpenTelnet, both git submodules: clone with `git clone --recurse-submodules`, or run
 `git submodule update --init` in an existing clone. The ESP32, Pico and STM32 projects also
 build from this folder with the presets in [`CMakePresets.json`](CMakePresets.json)

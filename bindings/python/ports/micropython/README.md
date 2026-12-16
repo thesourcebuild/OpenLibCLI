@@ -85,7 +85,7 @@ copy its two files to the board and run the `openlibcli_*.py` one. Both have com
 | Folder | Transport | Connect with |
 |--------|-----------|--------------|
 | [`serial/`](../../examples-micropython/serial) | `cli_transport_serial.py`: the serial console (USB CDC or UART), MicroPython's stdin and stdout | A serial terminal at 115200 baud |
-| [`telnet/`](../../examples-micropython/telnet) | `cli_transport_telnet.py`: Telnet over WiFi (Pico W, Pico 2 W, ESP32) or the unix port's network, with the Telnet protocol, [OpenTelnet](https://github.com/thesourcebuild/OpenTelnet)'s `otelnet` package and `otelnet_port_mp.py` (from the submodule `libs/opentelnet`), and the WiFi connection manager `wifi_conn_mgr.py` (from the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) submodule); set `WIFI_SSID` and `WIFI_PASSWORD` in `openlibcli_telnet.py` | `telnet <board address> 2323` |
+| [`telnet/`](../../examples-micropython/telnet) | `cli_transport_telnet.py`: Telnet over WiFi (Pico W, Pico 2 W, ESP32) or the unix port's network, with the Telnet protocol, [OpenTelnet](https://github.com/thesourcebuild/OpenTelnet)'s `otelnet` package and `otelnet_port_mp.py` (from the submodule `libs/opentelnet`), and the WiFi connection manager `owlink.py` (from the [OpenWiFiLink](https://github.com/thesourcebuild/OpenWiFiLink) submodule); set `WIFI_SSID` and `WIFI_PASSWORD` in `openlibcli_telnet.py` | `telnet <board address> 2323` |
 
 Like the C embedded demos, both start the session again on `exit`, `quit` and the idle
 timeout, and lock the input after failed logins (`AUTH_FAILURE_MODE_LOCKOUT`). Between keys
@@ -96,7 +96,7 @@ they wait for input (`select.poll`) instead of spinning.
   `micropython.kbd_intr(-1)` passes it to the CLI instead.
 - **Telnet:** one client at a time; a client that connects while a session runs is turned
   away. A client that goes silent is probed with Telnet NOPs, so a dead connection ends its
-  session. `wifi_conn_mgr.py` keeps the WiFi connection (retries with backoff, radio restart
+  session. `owlink.py` keeps the WiFi connection (retries with backoff, radio restart
   after repeated failures, `show wifi`); see the
   [examples README](../../examples-micropython/README.md#3-telnet-example-wifi-boards).
 
@@ -115,7 +115,7 @@ they wait for input (`select.poll`) instead of spinning.
 
 The Telnet protocol is [OpenTelnet](https://github.com/thesourcebuild/OpenTelnet) (the repository's `libs/opentelnet`, a git submodule), whose own tests cover it, MicroPython included.
 
-The WiFi manager's tests are in the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) library, with the manager.
+The WiFi manager's tests are in the [OpenWiFiLink](https://github.com/thesourcebuild/OpenWiFiLink) library, with the manager.
 
 ### Building
 

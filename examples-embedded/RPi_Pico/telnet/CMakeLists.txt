@@ -40,9 +40,9 @@ project(openlibcli_telnet C CXX ASM)
 # Initialise the Raspberry Pi Pico SDK
 pico_sdk_init()
 
-# The WiFi connection manager (libs/wifi_conn_mgr, a git submodule): its Pico SDK library
-# wifi_conn_mgr_pico_w.
-add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../libs/wifi_conn_mgr/ports/pico_w wifi_conn_mgr)
+# The WiFi connection manager (libs/openwifilink, a git submodule): its Pico SDK library
+# owlink_pico_w.
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../libs/openwifilink/ports/pico_w owlink)
 
 # OpenTelnet (the repository's libs/opentelnet, a git submodule): its Pico SDK library
 # otelnet_pico_w (the protocol and the Pico W port, with its one-session server).
@@ -53,8 +53,8 @@ endif()
 # The OpenLibCLI engine, from the repository's cli/ (its full configuration, config/cli_config.h).
 set(OPENLIBCLI_DIR ${CMAKE_CURRENT_LIST_DIR}/../../../cli)
 
-# `show wifi` for the CLI, from libs/wifi_conn_mgr_cli.
-set(WIFI_CONN_MGR_CLI_DIR ${CMAKE_CURRENT_LIST_DIR}/../../libs/wifi_conn_mgr_cli)
+# `show wifi` for the CLI, from libs/owlink_cli.
+set(OWLINK_CLI_DIR ${CMAKE_CURRENT_LIST_DIR}/../../libs/owlink_cli)
 
 # The Telnet transport, libs/cli_transport_telnet, makes OpenTelnet's connection the engine's.
 set(CLI_TRANSPORT_TELNET_DIR ${CMAKE_CURRENT_LIST_DIR}/../../../libs/cli_transport_telnet)
@@ -64,7 +64,7 @@ add_executable(openlibcli_telnet
         cli_demo_setup.c
         ${OPENLIBCLI_DIR}/cli.c
         ${OPENLIBCLI_DIR}/utils/cli_args_parse.c
-        ${WIFI_CONN_MGR_CLI_DIR}/wifi_conn_mgr_cli.c
+        ${OWLINK_CLI_DIR}/owlink_cli.c
         ${CLI_TRANSPORT_TELNET_DIR}/cli_transport_telnet.c
         )
 
@@ -73,14 +73,14 @@ target_include_directories(openlibcli_telnet PRIVATE
         ${OPENLIBCLI_DIR}
         ${OPENLIBCLI_DIR}/config
         ${OPENLIBCLI_DIR}/utils
-        ${WIFI_CONN_MGR_CLI_DIR}
+        ${OWLINK_CLI_DIR}
         ${CLI_TRANSPORT_TELNET_DIR}
         )
 
 target_link_libraries(openlibcli_telnet
         pico_stdlib
         pico_cyw43_arch_lwip_threadsafe_background
-        wifi_conn_mgr_pico_w
+        owlink_pico_w
         otelnet_pico_w
         hardware_watchdog
         )

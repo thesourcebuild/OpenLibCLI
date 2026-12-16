@@ -24,8 +24,8 @@ It compares, after line-ending normalisation:
 - `examples-embedded/Arduino/OpenLibCLI/src/` with `cli/`, where `config/cli_config.h` must
   be `cli/config/cli_embedded_config.h` and `config/cli_embedded_config.h` must be absent
   (the config swap);
-- the Telnet sketch's `src/` with the `wifi_conn_mgr` submodule's `src/` and the two
-  `libs/wifi_conn_mgr_cli` files, and nothing else;
+- the Telnet sketch's `src/` with the `openwifilink` submodule's `src/` and the two
+  `libs/owlink_cli` files, and nothing else;
 - `cli/cli_version.h`, the root `library.properties`, and the Arduino library's
   `library.properties` and `library.json` with the `version` file.
 

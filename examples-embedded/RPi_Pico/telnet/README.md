@@ -60,8 +60,8 @@ The CLI will negotiate telnet options (ECHO, SGA, NAWS) automatically. The Telne
 
 ### WiFi
 
-The connection is kept by [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr)
-(the git submodule `libs/wifi_conn_mgr`: clone with `--recurse-submodules`, or run
+The connection is kept by [OpenWiFiLink](https://github.com/thesourcebuild/OpenWiFiLink)
+(the git submodule `libs/openwifilink`: clone with `--recurse-submodules`, or run
 `git submodule update --init`) and its Pico SDK port. The serial monitor shows each of its events, for example
 `WIFI FAILED reason=AUTH_FAILED code=-3 retry_ms=1430`:
 

@@ -23,7 +23,7 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      # The check compares the Telnet sketch's copy with the wifi_conn_mgr submodule
+      # The check compares the Telnet sketch's copy with the OpenWiFiLink submodule
       - name: Checkout
         uses: actions/checkout@v4
         with:

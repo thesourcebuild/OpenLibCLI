@@ -1,16 +1,16 @@
 /**
- * @file wifi_conn_mgr_cli.c
- * @brief `show wifi` for OpenLibCLI (see wifi_conn_mgr_cli.h).
+ * @file owlink_cli.c
+ * @brief `show wifi` for OpenLibCLI (see owlink_cli.h).
  *
  * SPDX-License-Identifier: MIT
  */
 
 #include <stddef.h>
-#include "wifi_conn_mgr_cli.h"
-#include "wifi_conn_mgr_status.h"
+#include "owlink_cli.h"
+#include "owlink_status.h"
 
 /* The manager `show wifi` reports on: one per firmware, set at registration. */
-static wifi_conn_mgr_t *s_mgr = NULL;
+static owlink_t *s_mgr = NULL;
 
 /* One status line, printed on the session that runs the command. */
 static void cli_wifi_line(void *ctx, const char *line)
@@ -33,15 +33,14 @@ static int8_t cmd_show_wifi(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
   }
   else
   {
-    wifi_conn_mgr_status_lines(s_mgr, cli_wifi_line, cli);
+    owlink_status_lines(s_mgr, cli_wifi_line, cli);
     rc = CLI_OK;
   }
 
   return rc;
 }
 
-cli_cmd_handle_t wifi_conn_mgr_cli_register(cli_struct_t *cli, cli_cmd_handle_t parent,
-                                            wifi_conn_mgr_t *mgr)
+cli_cmd_handle_t owlink_cli_register(cli_struct_t *cli, cli_cmd_handle_t parent, owlink_t *mgr)
 {
   s_mgr = mgr;
 

@@ -6,7 +6,7 @@ folder's files to the board.
 | Folder | Files | Connect with |
 |--------|-------|--------------|
 | [`serial/`](serial) | `openlibcli_serial.py`, `cli_transport_serial.py` | The board's USB serial port (the REPL's): mpremote's terminal, PuTTY, Tera Term, ... at 115200 baud |
-| [`telnet/`](telnet) | `openlibcli_telnet.py`, `cli_transport_telnet.py`, OpenTelnet (the Telnet protocol: the `otelnet` package and `otelnet_port_mp.py`, from the [OpenTelnet](https://github.com/thesourcebuild/OpenTelnet) submodule `libs/opentelnet`), and `wifi_conn_mgr.py` from the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr) submodule | `telnet <board address> 2323`, for a Pico W, Pico 2 W or ESP32 board |
+| [`telnet/`](telnet) | `openlibcli_telnet.py`, `cli_transport_telnet.py`, OpenTelnet (the Telnet protocol: the `otelnet` package and `otelnet_port_mp.py`, from the [OpenTelnet](https://github.com/thesourcebuild/OpenTelnet) submodule `libs/opentelnet`), and `owlink.py` from the [OpenWiFiLink](https://github.com/thesourcebuild/OpenWiFiLink) submodule | `telnet <board address> 2323`, for a Pico W, Pico 2 W or ESP32 board |
 
 The commands below use [mpremote](https://docs.micropython.org/en/latest/reference/mpremote.html)
 (`pip install mpremote`) and are run from `bindings/python`. With one board plugged in,
@@ -104,13 +104,13 @@ The CLI now runs on the REPL's serial port: type at its `Username:` prompt, not 
 2. Copy the transport, OpenTelnet (the Telnet protocol it uses: the `otelnet` package without
    `port_cpython.py`, and its MicroPython port) and the WiFi manager, and run the example.
    OpenTelnet comes from the git submodule `libs/opentelnet` and the manager from
-   `examples-embedded/libs/wifi_conn_mgr` (clone with `--recurse-submodules`, or run
+   `examples-embedded/libs/openwifilink` (clone with `--recurse-submodules`, or run
    `git submodule update --init`):
 
    ```bash
    mpremote mkdir :otelnet
    mpremote cp $(ls ../../libs/opentelnet/python/otelnet/*.py | grep -v port_cpython) :otelnet/
-   mpremote cp examples-micropython/telnet/cli_transport_telnet.py ../../libs/opentelnet/micropython/otelnet_port_mp.py ../../examples-embedded/libs/wifi_conn_mgr/micropython/wifi_conn_mgr.py :
+   mpremote cp examples-micropython/telnet/cli_transport_telnet.py ../../libs/opentelnet/micropython/otelnet_port_mp.py ../../examples-embedded/libs/openwifilink/micropython/owlink.py :
    mpremote run examples-micropython/telnet/openlibcli_telnet.py
    ```
 
@@ -123,8 +123,8 @@ The CLI now runs on the REPL's serial port: type at its `Username:` prompt, not 
 One client at a time: a client that connects while a session runs is turned away. A client
 that goes silent is probed, so a dead connection ends its session.
 
-The WiFi connection is `wifi_conn_mgr.py`'s, the MicroPython twin of the C manager the
-embedded demos use, both in the [wifi_conn_mgr](https://github.com/thesourcebuild/wifi_conn_mgr)
+The WiFi connection is `owlink.py`'s, the MicroPython twin of the C manager the
+embedded demos use, both in the [OpenWiFiLink](https://github.com/thesourcebuild/OpenWiFiLink)
 library (whose README describes the states and the transition table). It joins, and after a failure retries with
 a growing delay (1 s, doubling up to 30 s, each ±50 %). After five failures a radio restart
 can help with (a timeout, a refused association), it restarts the radio, which ends the
@@ -175,7 +175,7 @@ and the WiFi manager on its import path:
 
 ```bash
 cd examples-micropython/telnet
-MICROPYPATH=../../../../libs/opentelnet/python:../../../../libs/opentelnet/micropython:../../../../examples-embedded/libs/wifi_conn_mgr/micropython \
+MICROPYPATH=../../../../libs/opentelnet/python:../../../../libs/opentelnet/micropython:../../../../examples-embedded/libs/openwifilink/micropython \
   ../../ports/micropython/build/linux/micropython-1.29.0/unix/micropython openlibcli_telnet.py
 ```
 

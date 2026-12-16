@@ -12,16 +12,16 @@ add_subdirectory(serial)
 
 # The Telnet example needs the WiFi chip (CYW43) of the W boards.
 if(PICO_CYW43_SUPPORTED)
-  # The WiFi connection manager (examples-embedded/libs/wifi_conn_mgr) and OpenTelnet
+  # The WiFi connection manager (examples-embedded/libs/openwifilink) and OpenTelnet
   # (libs/opentelnet), git submodules: their Pico SDK libraries, as the Telnet example's own
   # folder adds them.
-  set(WIFI_CONN_MGR_PICO_W ${CMAKE_CURRENT_LIST_DIR}/../libs/wifi_conn_mgr/ports/pico_w)
+  set(OWLINK_PICO_W ${CMAKE_CURRENT_LIST_DIR}/../libs/openwifilink/ports/pico_w)
   set(OTELNET_PICO_W ${CMAKE_CURRENT_LIST_DIR}/../../libs/opentelnet/ports/pico_w)
-  if(NOT EXISTS ${WIFI_CONN_MGR_PICO_W}/CMakeLists.txt OR NOT EXISTS ${OTELNET_PICO_W}/CMakeLists.txt)
-    message(FATAL_ERROR "The Telnet example needs the git submodules wifi_conn_mgr and OpenTelnet: "
+  if(NOT EXISTS ${OWLINK_PICO_W}/CMakeLists.txt OR NOT EXISTS ${OTELNET_PICO_W}/CMakeLists.txt)
+    message(FATAL_ERROR "The Telnet example needs the git submodules OpenWiFiLink and OpenTelnet: "
                         "run git submodule update --init in OpenLibCLI's folder")
   endif()
-  add_subdirectory(${WIFI_CONN_MGR_PICO_W} wifi_conn_mgr)
+  add_subdirectory(${OWLINK_PICO_W} owlink)
   add_subdirectory(${OTELNET_PICO_W} otelnet)
 
   add_subdirectory(telnet)

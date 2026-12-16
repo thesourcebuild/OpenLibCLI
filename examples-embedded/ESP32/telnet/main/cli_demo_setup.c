@@ -15,7 +15,7 @@
 #include "cli_args_parse.h"
 #include "cli_transport_telnet.h"
 #include "cli_demo_setup.h"
-#include "wifi_conn_mgr_cli.h"
+#include "owlink_cli.h"
 
 /* Built-in LED: menuconfig "OpenLibCLI Telnet Demo Configuration" (type and GPIO). The
  * defaults follow the target's common dev board:
@@ -94,11 +94,11 @@ static int8_t cmd_add(cli_struct_t *cli, const char *cmd,
                       cli_argc_t argc, const char *argv[]);
 static int8_t cmd_sub(cli_struct_t *cli, const char *cmd,
                       cli_argc_t argc, const char *argv[]);
-static void cli_register_commands(cli_struct_t *cli, wifi_conn_mgr_t *wifi);
+static void cli_register_commands(cli_struct_t *cli, owlink_t *wifi);
 
 static uint32_t esp_now_sec(void *ctx);
 
-void cli_demo_setup(otelnet_socket_conn_t *conn, wifi_conn_mgr_t *wifi)
+void cli_demo_setup(otelnet_socket_conn_t *conn, owlink_t *wifi)
 {
   cli_platform_struct_t platform;
   otelnet_io_t io;
@@ -423,7 +423,7 @@ static int8_t cmd_sub(cli_struct_t *cli, const char *cmd,
   return rc;
 }
 
-static void cli_register_commands(cli_struct_t *cli, wifi_conn_mgr_t *wifi)
+static void cli_register_commands(cli_struct_t *cli, owlink_t *wifi)
 {
   cli_cmd_handle_t h_clear;
   cli_cmd_handle_t h_show;
@@ -450,7 +450,7 @@ static void cli_register_commands(cli_struct_t *cli, wifi_conn_mgr_t *wifi)
                                 NULL, CLI_PRIV_USER, CLI_MODE_ANY, "Show info");
   cli_register_command(cli, h_show, "version",
                        cmd_show_version, CLI_PRIV_USER, CLI_MODE_ANY, "Version");
-  (void)wifi_conn_mgr_cli_register(cli, h_show, wifi);
+  (void)owlink_cli_register(cli, h_show, wifi);
 
   cli_register_command(cli, CLI_CMD_ROOT, "led",
                        cmd_led, CLI_PRIV_USER, CLI_MODE_ANY, "Set LED state (on/off)");

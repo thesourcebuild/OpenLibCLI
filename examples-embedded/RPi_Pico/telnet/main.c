@@ -15,8 +15,8 @@
 #if !defined(CLI_WIFI_SSID) || !defined(CLI_WIFI_PASSWORD)
 #error "wifi_credentials.h must define CLI_WIFI_SSID and CLI_WIFI_PASSWORD, as wifi_credentials.example.h does"
 #endif
-#include "wifi_conn_mgr.h"
-#include "wifi_conn_mgr_pico_w.h"
+#include "owlink.h"
+#include "owlink_pico_w.h"
 
 #define CLI_TELNET_PORT 2323
 
@@ -67,7 +67,7 @@ static otelnet_pico_server_t s_server;
 static bool s_server_started = false;
 
 /* The WiFi connection, owned by the manager: joins, backoff, recovery and radio restarts. */
-static wifi_conn_mgr_t s_wifi;
+static owlink_t s_wifi;
 
 /* The manager's radio-restart count when the current session began: a restart since then
  * ends the session (cli_task()). */
@@ -135,31 +135,31 @@ static void wifi_diag_scan_poll(void)
 /* The manager's radio-restart count. */
 static uint32_t wifi_radio_restarts(void)
 {
-  wifi_conn_mgr_status_t status;
+  owlink_status_t status;
 
-  wifi_conn_mgr_get_status(&s_wifi, &status);
+  owlink_get_status(&s_wifi, &status);
 
   return status.counters.radio_restarts;
 }
 
 /* The manager's events: the log line, and what the demo does on them. Runs inside
- * wifi_conn_mgr_poll(), in the superloop.
+ * owlink_poll(), in the superloop.
  *
  * Sessions across an interruption: the address is kept while the link is down, so a session
  * survives a short interruption (the chip's own rejoin is LINK_INTERRUPTED). If the address
  * changes, lwIP aborts the connections bound to the old one, and those sessions end. A
  * client that is unreachable is dropped through keepalive. */
-static void wifi_event(void *user, const wifi_conn_mgr_event_t *event)
+static void wifi_event(void *user, const owlink_event_t *event)
 {
-  wifi_conn_mgr_info_t info;
+  owlink_info_t info;
 
   (void)user;
-  printf("WIFI %s", wifi_conn_mgr_event_name(event->id));
-  if (event->reason != WIFI_CONN_MGR_REASON_NONE)
+  printf("WIFI %s", owlink_event_name(event->id));
+  if (event->reason != OWLINK_REASON_NONE)
   {
-    printf(" reason=%s", wifi_conn_mgr_reason_name(event->reason));
+    printf(" reason=%s", owlink_reason_name(event->reason));
   }
-  if (event->id == WIFI_CONN_MGR_EVENT_FAILED)
+  if (event->id == OWLINK_EVENT_FAILED)
   {
     printf(" code=%ld retry_ms=%lu", (long)event->raw, (unsigned long)event->retry_ms);
   }
@@ -167,13 +167,13 @@ static void wifi_event(void *user, const wifi_conn_mgr_event_t *event)
 
   switch (event->id)
   {
-  case WIFI_CONN_MGR_EVENT_CONNECTED:
-    wifi_conn_mgr_get_info(&s_wifi, &info);
+  case OWLINK_EVENT_CONNECTED:
+    owlink_get_info(&s_wifi, &info);
     printf("\nWiFi connected: %u.%u.%u.%u (telnet port %u)\n", (unsigned int)info.ip[0],
            (unsigned int)info.ip[1], (unsigned int)info.ip[2], (unsigned int)info.ip[3],
            CLI_TELNET_PORT);
     break;
-  case WIFI_CONN_MGR_EVENT_RADIO_RESTARTED:
+  case OWLINK_EVENT_RADIO_RESTARTED:
     /* The LED is on the WiFi chip, which the restart powered off. */
     cli_demo_led_restore();
     break;
@@ -183,7 +183,7 @@ static void wifi_event(void *user, const wifi_conn_mgr_event_t *event)
   }
 
 #if CLI_WIFI_DIAG
-  if (event->id == WIFI_CONN_MGR_EVENT_CONNECTED)
+  if (event->id == OWLINK_EVENT_CONNECTED)
   {
     cyw43_state.trace_flags &= ~CYW43_TRACE_ASYNC_EV;
     wifi_diag_scan_start();
@@ -306,7 +306,7 @@ int main(void)
 {
   int result = -1; /* main() only returns when WiFi could not be initialised */
   uint32_t start;
-  wifi_conn_mgr_port_t port;
+  owlink_port_t port;
 
   stdio_init_all();
 
@@ -323,26 +323,26 @@ int main(void)
   else
   {
     otelnet_pico_init(&s_conn, s_ring, sizeof(s_ring));
-    wifi_conn_mgr_pico_w_port(&port);
-    if (!wifi_conn_mgr_init(&s_wifi, &port, NULL, CLI_WIFI_SSID, CLI_WIFI_PASSWORD))
+    owlink_pico_w_port(&port);
+    if (!owlink_init(&s_wifi, &port, NULL, CLI_WIFI_SSID, CLI_WIFI_PASSWORD))
     {
-      printf("wifi_conn_mgr_init failed\n");
+      printf("owlink_init failed\n");
     }
     else
     {
-      wifi_conn_mgr_set_event_cb(&s_wifi, wifi_event, NULL);
+      owlink_set_event_cb(&s_wifi, wifi_event, NULL);
       /* The boot bring-up; after repeated failures the manager restarts the radio itself. */
       cyw43_arch_enable_sta_mode();
 #if CLI_WIFI_DIAG
       cyw43_state.trace_flags |= CYW43_TRACE_ASYNC_EV; /* log every WiFi event until joined */
 #endif
       printf("Connecting to %s ...\n", CLI_WIFI_SSID);
-      wifi_conn_mgr_start(&s_wifi);
+      owlink_start(&s_wifi);
 
-      /* Superloop: no task blocks or sleeps (wifi_conn_mgr_poll() limits its own rate). */
+      /* Superloop: no task blocks or sleeps (owlink_poll() limits its own rate). */
       while (1)
       {
-        (void)wifi_conn_mgr_poll(&s_wifi);
+        (void)owlink_poll(&s_wifi);
 #if CLI_WIFI_DIAG
         wifi_diag_scan_poll();
 #endif

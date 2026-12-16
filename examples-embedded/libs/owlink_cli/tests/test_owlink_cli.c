@@ -1,6 +1,6 @@
 /**
- * @file test_wifi_conn_mgr_cli.c
- * @brief Host test for `show wifi`: a wifi_conn_mgr manager on a fake port, connected, and
+ * @file test_owlink_cli.c
+ * @brief Host test for `show wifi`: an OpenWiFiLink manager on a fake port, connected, and
  *        the command typed into a real OpenLibCLI session over a loopback transport. Build:
  *        see ../README.md.
  *
@@ -13,8 +13,8 @@
 #include <stdbool.h>
 
 #include "cli.h"
-#include "wifi_conn_mgr.h"
-#include "wifi_conn_mgr_cli.h"
+#include "owlink.h"
+#include "owlink_cli.h"
 
 static int s_tests_run = 0;
 static int s_tests_fail = 0;
@@ -46,7 +46,7 @@ static const char *s_cur_test = NULL;
 
 static uint32_t s_clock = 1000U;
 static bool s_joined = false;
-static wifi_conn_mgr_t s_mgr;
+static owlink_t s_mgr;
 
 static bool fake_join(void *ctx, const char *ssid, const char *password)
 {
@@ -63,11 +63,11 @@ static void fake_leave(void *ctx)
   s_joined = false;
 }
 
-static void fake_link_status(void *ctx, wifi_conn_mgr_link_status_t *out)
+static void fake_link_status(void *ctx, owlink_link_status_t *out)
 {
   (void)ctx;
-  out->link = s_joined ? WIFI_CONN_MGR_LINK_UP : WIFI_CONN_MGR_LINK_DOWN;
-  out->reason = WIFI_CONN_MGR_REASON_NONE;
+  out->link = s_joined ? OWLINK_LINK_UP : OWLINK_LINK_DOWN;
+  out->reason = OWLINK_REASON_NONE;
   out->raw = 0;
 }
 
@@ -88,7 +88,7 @@ static uint32_t fake_rand32(void *ctx)
   return 0x80000000U;
 }
 
-static void fake_info(void *ctx, wifi_conn_mgr_info_t *out)
+static void fake_info(void *ctx, owlink_info_t *out)
 {
   (void)ctx;
   memset(out, 0, sizeof(*out));
@@ -102,7 +102,7 @@ static void fake_info(void *ctx, wifi_conn_mgr_info_t *out)
 /* A started manager, polled until it has connected. */
 static void connect_manager(void)
 {
-  wifi_conn_mgr_port_t port;
+  owlink_port_t port;
   int i;
 
   memset(&port, 0, sizeof(port));
@@ -114,14 +114,14 @@ static void connect_manager(void)
   port.rand32 = fake_rand32;
   port.info = fake_info;
   s_joined = false;
-  ASSERT_TRUE(wifi_conn_mgr_init(&s_mgr, &port, NULL, "TestNet", "secret-pass"));
-  wifi_conn_mgr_start(&s_mgr);
+  ASSERT_TRUE(owlink_init(&s_mgr, &port, NULL, "TestNet", "secret-pass"));
+  owlink_start(&s_mgr);
   for (i = 0; i < 10; i++)
   {
     s_clock += 100U;
-    (void)wifi_conn_mgr_poll(&s_mgr);
+    (void)owlink_poll(&s_mgr);
   }
-  ASSERT_TRUE(wifi_conn_mgr_is_connected(&s_mgr));
+  ASSERT_TRUE(owlink_is_connected(&s_mgr));
 }
 
 /*=======================================================================================
@@ -172,7 +172,7 @@ static uint32_t t_now_sec(void *ctx)
 }
 
 /* A session with `show` and, under it, `wifi` for @p mgr; then @p text typed into it. */
-static void run_session(wifi_conn_mgr_t *mgr, const char *text)
+static void run_session(owlink_t *mgr, const char *text)
 {
   cli_transport_struct_t tp;
   cli_platform_struct_t pf;
@@ -193,7 +193,7 @@ static void run_session(wifi_conn_mgr_t *mgr, const char *text)
   show = cli_register_command(&s_cli, CLI_CMD_ROOT, "show", NULL, CLI_PRIV_USER, CLI_MODE_ANY,
                               "Show info");
   ASSERT_TRUE(show >= 0);
-  ASSERT_TRUE(wifi_conn_mgr_cli_register(&s_cli, show, mgr) >= 0);
+  ASSERT_TRUE(owlink_cli_register(&s_cli, show, mgr) >= 0);
   cli_set_idle_timeout(&s_cli, 0U);
   cli_start(&s_cli);
   for (i = 0; i < 8; i++)
@@ -242,7 +242,7 @@ static void test_show_wifi_without_manager(void)
 
 int main(void)
 {
-  printf("wifi_conn_mgr_cli host tests\n");
+  printf("owlink_cli host tests\n");
   RUN(test_show_wifi);
   RUN(test_show_wifi_without_manager);
   printf("%d tests, %d failures\n", s_tests_run, s_tests_fail);

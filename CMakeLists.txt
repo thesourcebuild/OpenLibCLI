@@ -49,12 +49,12 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         if(OPENLIBCLI_ESP32_EXAMPLE STREQUAL "telnet")
             # The WiFi connection manager and OpenTelnet, git submodules
             set(OPENLIBCLI_ESP32_SUBMODULE_COMPONENTS
-                ${CMAKE_CURRENT_SOURCE_DIR}/examples-embedded/libs/wifi_conn_mgr/ports/esp_idf/wifi_conn_mgr
+                ${CMAKE_CURRENT_SOURCE_DIR}/examples-embedded/libs/openwifilink/ports/esp_idf/owlink
                 ${CMAKE_CURRENT_SOURCE_DIR}/libs/opentelnet/ports/esp_idf/otelnet)
             foreach(component_dir IN LISTS OPENLIBCLI_ESP32_SUBMODULE_COMPONENTS)
                 if(NOT EXISTS ${component_dir}/CMakeLists.txt)
                     message(FATAL_ERROR "The Telnet example needs the git submodules "
-                                        "wifi_conn_mgr and OpenTelnet: run git submodule update "
+                                        "OpenWiFiLink and OpenTelnet: run git submodule update "
                                         "--init in OpenLibCLI's folder")
                 endif()
             endforeach()

@@ -1,7 +1,7 @@
 /**
- * @file wifi_conn_mgr_cli.h
- * @brief `show wifi` for OpenLibCLI: the status lines of the wifi_conn_mgr library
- *        (libs/wifi_conn_mgr, wifi_conn_mgr_status_lines()) as a command: the manager's
+ * @file owlink_cli.h
+ * @brief `show wifi` for OpenLibCLI: the status lines of the OpenWiFiLink library
+ *        (libs/openwifilink, owlink_status_lines()) as a command: the manager's
  *        state, the connection, the last failure with a hint, and the counters. The
  *        password is never printed.
  *
@@ -13,11 +13,11 @@
  * SPDX-License-Identifier: MIT
  */
 
-#ifndef WIFI_CONN_MGR_CLI_H
-#define WIFI_CONN_MGR_CLI_H
+#ifndef OWLINK_CLI_H
+#define OWLINK_CLI_H
 
 #include "cli.h"
-#include "wifi_conn_mgr.h"
+#include "owlink.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,11 +25,11 @@ extern "C" {
 
 /** Add `wifi` under @p parent (the demo's `show`) for @p mgr. Returns the command's
  *  handle, or CLI_CMD_INVALID when it couldn't be added (a full command pool). */
-cli_cmd_handle_t wifi_conn_mgr_cli_register(cli_struct_t *cli, cli_cmd_handle_t parent,
-                                            wifi_conn_mgr_t *mgr);
+cli_cmd_handle_t owlink_cli_register(cli_struct_t *cli, cli_cmd_handle_t parent,
+                                            owlink_t *mgr);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* WIFI_CONN_MGR_CLI_H */
+#endif /* OWLINK_CLI_H */
