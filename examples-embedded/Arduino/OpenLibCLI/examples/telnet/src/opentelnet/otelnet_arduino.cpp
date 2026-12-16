@@ -246,7 +246,7 @@ static int32_t arduino_write_some(otelnet_arduino_conn_t *conn, const uint8_t *b
     n = conn->client.write(buf, (len < (size_t)room) ? len : (size_t)room);
     rc = (n > 0U) ? (int32_t)n : ((conn->client.connected() != 0) ? 0 : -1);
   } else if (conn->client.connected() != 0) {
-    delay(1);
+    yield(); /* no room yet: others may run (arduino-pico's FreeRTOS mode), nothing sleeps */
     rc = 0;
   } else {
     /* The client is gone. */
@@ -259,7 +259,7 @@ static int32_t arduino_write_some(otelnet_arduino_conn_t *conn, const uint8_t *b
   if (n > 0U) {
     rc = (int32_t)n;
   } else if (conn->client.connected() != 0) {
-    delay(1);
+    yield(); /* the module took nothing: try again; nothing sleeps */
     rc = 0;
   } else {
     /* The client is gone. */

@@ -184,7 +184,10 @@ typedef enum {
   OTELNET_EV_TIMING_MARK,  /**< The answer to our DO TIMING-MARK: @c timing_mark. */
   OTELNET_EV_STATUS,       /**< One entry of a STATUS IS: @c status. */
   OTELNET_EV_SB,           /**< A subnegotiation of the application's own option: @c sb. */
-  OTELNET_EV_WARNING       /**< Something dropped: @c warning. */
+  OTELNET_EV_WARNING,      /**< Something dropped: @c warning. */
+  OTELNET_EV_MSSP,         /**< One value of a server's MSSP table: @c mssp. */
+  OTELNET_EV_GMCP,         /**< A GMCP message: @c gmcp. */
+  OTELNET_EV_ZMP           /**< A ZMP command: @c zmp. */
 } otelnet_event_type_t;
 
 /** @brief Warning codes (@c OTELNET_EV_WARNING). */
@@ -269,6 +272,21 @@ typedef struct {
     uint8_t option;       /**< Option code. */
     otelnet_bytes_t data; /**< Payload after the option byte. */
   } sb;                   /**< @c OTELNET_EV_SB. */
+  struct {
+    otelnet_bytes_t name;  /**< The variable. */
+    otelnet_bytes_t value; /**< One of its values. */
+    uint16_t index;        /**< This value's place in the table (0 first). */
+    uint16_t count;        /**< Values in the table. */
+  } mssp;                  /**< @c OTELNET_EV_MSSP. */
+  struct {
+    otelnet_bytes_t package; /**< The package and message ("Core.Hello"). */
+    otelnet_bytes_t data;    /**< Its data after the space, JSON; empty when there is none. */
+  } gmcp;                    /**< @c OTELNET_EV_GMCP. */
+  struct {
+    otelnet_bytes_t data; /**< The command and its arguments, each ending in NUL
+                               (otelnet_zmp_arg() finds one). */
+    uint16_t argc;        /**< How many strings: the command and its arguments. */
+  } zmp;                  /**< @c OTELNET_EV_ZMP. */
   struct {
     uint8_t code;    /**< @c otelnet_warning_t. */
     uint8_t option;  /**< The option concerned (0 when @c has_option is false). */

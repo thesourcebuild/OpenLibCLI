@@ -11,6 +11,7 @@
 #ifndef OTELNET_H
 #define OTELNET_H
 
+#include "otelnet_version.h"
 #include "otelnet_opcodes.h"
 #include "otelnet_core.h"
 #include "otelnet_opt_binary.h"
@@ -28,6 +29,9 @@
 #include "otelnet_opt_charset.h"
 #include "otelnet_opt_linemode.h"
 #include "otelnet_opt_comport.h"
+#include "otelnet_opt_mssp.h"
+#include "otelnet_opt_gmcp.h"
+#include "otelnet_opt_zmp.h"
 #include "otelnet_server.h"
 #include "otelnet_client.h"
 

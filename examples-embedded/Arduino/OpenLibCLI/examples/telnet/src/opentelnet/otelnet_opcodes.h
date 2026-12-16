@@ -127,6 +127,22 @@ extern "C" {
 #define OTELNET_OPT_EXOPL               255U /**< Extended-Options-List (RFC 861). */
 /** @} */
 
+/** @defgroup OTelnet_Opt_Mud The MUD community's options
+ *  @brief Not in the IANA registry, so otelnet_option_name() doesn't name them.
+ *  @{
+ */
+#define OTELNET_OPT_MSSP 70U  /**< MUD Server Status Protocol (otelnet_opt_mssp.h). */
+#define OTELNET_OPT_ZMP  93U  /**< Zenith MUD Protocol (otelnet_opt_zmp.h). */
+#define OTELNET_OPT_GMCP 201U /**< Generic MUD Communication Protocol (otelnet_opt_gmcp.h). */
+/** @} */
+
+/** @defgroup OTelnet_Sub_Mssp MSSP's codes
+ *  @{
+ */
+#define OTELNET_MSSP_VAR 1U /**< A variable's name follows. */
+#define OTELNET_MSSP_VAL 2U /**< One of its values follows. */
+/** @} */
+
 /** @defgroup OTelnet_Sub_IsSend IS / SEND / INFO (RFC 859, 1079, 1091, 1096, 1572)
  *  @brief The first payload byte of STATUS, TSPEED, TTYPE, XDISPLOC and NEW-ENVIRON blocks.
  *  @{
