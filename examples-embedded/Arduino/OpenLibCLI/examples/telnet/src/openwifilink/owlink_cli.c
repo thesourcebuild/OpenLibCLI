@@ -40,8 +40,7 @@ static int8_t cmd_show_wifi(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
   return rc;
 }
 
-cli_cmd_handle_t owlink_cli_register(cli_struct_t *cli, cli_cmd_handle_t parent,
-                                            owlink_t *mgr)
+cli_cmd_handle_t owlink_cli_register(cli_struct_t *cli, cli_cmd_handle_t parent, owlink_t *mgr)
 {
   s_mgr = mgr;
 

@@ -25,8 +25,7 @@ extern "C" {
 
 /** Add `wifi` under @p parent (the demo's `show`) for @p mgr. Returns the command's
  *  handle, or CLI_CMD_INVALID when it couldn't be added (a full command pool). */
-cli_cmd_handle_t owlink_cli_register(cli_struct_t *cli, cli_cmd_handle_t parent,
-                                            owlink_t *mgr);
+cli_cmd_handle_t owlink_cli_register(cli_struct_t *cli, cli_cmd_handle_t parent, owlink_t *mgr);
 
 #ifdef __cplusplus
 }
