@@ -15,8 +15,8 @@ Arduino IDE needs inside the library, made by scripts/package-helpers/sync_ardui
   and nothing else.
 
 It also checks that every version record matches the version file: cli/cli_version.h,
-the root library.properties, and the Arduino library's library.properties and
-library.json.
+the root library.properties and library.json, and the Arduino library's
+library.properties and library.json.
 
 Files are compared after line-ending normalisation (a CRLF checkout holds the same text).
 The exit status is 0 when everything matches, 1 otherwise, with every difference listed.
@@ -35,6 +35,7 @@ CLI_DIR = os.path.join(PROJECT_ROOT, "cli")
 VERSION_FILE = os.path.join(PROJECT_ROOT, "version")
 VERSION_HEADER = os.path.join(CLI_DIR, "cli_version.h")
 ROOT_PROPERTIES = os.path.join(PROJECT_ROOT, "library.properties")
+ROOT_JSON = os.path.join(PROJECT_ROOT, "library.json")
 
 EMBEDDED_DIR = os.path.join(PROJECT_ROOT, "examples-embedded")
 ARDUINO_LIB = os.path.join(EMBEDDED_DIR, "Arduino", "OpenLibCLI")
@@ -195,6 +196,7 @@ def check_versions(version):
                         "run python scripts/gen_version_header.py")
     records = (
         (ROOT_PROPERTIES, PROPERTIES_VERSION),
+        (ROOT_JSON, JSON_VERSION),
         (ARDUINO_PROPERTIES, PROPERTIES_VERSION),
         (ARDUINO_JSON, JSON_VERSION),
     )

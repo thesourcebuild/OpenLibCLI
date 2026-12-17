@@ -6,12 +6,13 @@ Usage:
     python scripts/gen_version_header.py
 
 Reads <project-root>/version (format "X.Y.Z") and writes <project-root>/cli/cli_version.h
-and the version line of library.properties. The output depends only on the version file,
-and a file is written only when its content changes: the header is tracked in git and
-included by every source, so a build must not rewrite it.
+and the version lines of the root library.properties and library.json. The output depends
+only on the version file, and a file is written only when its content changes: the header
+is tracked in git and included by every source, so a build must not rewrite it.
 """
 
 import os
+import re
 import sys
 
 
@@ -20,6 +21,7 @@ PROJECT_ROOT = os.path.normpath(os.path.join(SCRIPT_DIR, ".."))
 VERSION_FILE = os.path.join(PROJECT_ROOT, "version")
 OUTPUT_FILE = os.path.join(PROJECT_ROOT, "cli", "cli_version.h")
 LIBRARY_PROPS = os.path.join(PROJECT_ROOT, "library.properties")
+LIBRARY_JSON = os.path.join(PROJECT_ROOT, "library.json")
 COPYRIGHT = "Copyright (c) 2026 Muhammad Hassaan Shah"
 
 
@@ -54,6 +56,19 @@ def update_library_properties(version_str):
         with open(LIBRARY_PROPS, "w", newline="\n", encoding="utf-8") as f:
             f.writelines(lines)
         print(f"  Updated  : library.properties -> version={version_str}")
+
+
+def update_library_json(version_str):
+    if not os.path.exists(LIBRARY_JSON):
+        return
+    with open(LIBRARY_JSON, "r", encoding="utf-8") as f:
+        text = f.read()
+    new = re.sub(r'(?m)^(  "version": ")[^"]*(",)$', r"\g<1>" + version_str + r"\g<2>", text,
+                 count=1)
+    if new != text:
+        with open(LIBRARY_JSON, "w", newline="\n", encoding="utf-8") as f:
+            f.write(new)
+        print(f'  Updated  : library.json -> "version": "{version_str}"')
 
 
 def generate_header(major, minor, revision):
@@ -230,6 +245,7 @@ def main():
 
     version_str = f"{major}.{minor}.{revision}"
     update_library_properties(version_str)
+    update_library_json(version_str)
     print(f"  Version string : {version_str}")
 
 

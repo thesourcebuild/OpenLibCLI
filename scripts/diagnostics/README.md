@@ -26,7 +26,7 @@ It compares, after line-ending normalisation:
   (the config swap);
 - the Telnet sketch's `src/` with the `openwifilink` submodule's `src/` and the two
   `libs/owlink_cli` files, and nothing else;
-- `cli/cli_version.h`, the root `library.properties`, and the Arduino library's
+- `cli/cli_version.h`, the root `library.properties` and `library.json`, and the Arduino library's
   `library.properties` and `library.json` with the `version` file.
 
 It lists every difference and exits with 1, or prints "in sync" and exits with 0. CI runs
