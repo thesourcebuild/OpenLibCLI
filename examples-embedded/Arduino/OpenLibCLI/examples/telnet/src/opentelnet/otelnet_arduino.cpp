@@ -135,6 +135,16 @@ void otelnet_arduino_server_init(otelnet_arduino_server_t *s, WiFiServer *server
     s->server = server;
     s->tried = false;
     s->try_ms = 0U;
+    s->busy = NULL;
+    s->busy_len = 0U;
+  }
+}
+
+void otelnet_arduino_server_set_busy(otelnet_arduino_server_t *s, const uint8_t *text,
+                                     size_t len) {
+  if (s != NULL) {
+    s->busy = text;
+    s->busy_len = (text != NULL) ? len : 0U;
   }
 }
 
@@ -166,6 +176,9 @@ int32_t otelnet_arduino_server_poll(otelnet_arduino_server_t *s, otelnet_arduino
           otelnet_arduino_take(conn, incoming);
           rc = OTELNET_ARDUINO_CONNECTED;
         } else {
+          if (s->busy != NULL && s->busy_len > 0U) {
+            (void)incoming.write(s->busy, s->busy_len);
+          }
           incoming.stop();
           rc = OTELNET_ARDUINO_REFUSED;
         }

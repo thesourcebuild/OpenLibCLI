@@ -139,6 +139,8 @@ struct otelnet_arduino_server_t {
   WiFiServer *server; /**< The application's WiFiServer (its port given at construction). */
   bool tried;         /**< begin() was called at least once. */
   uint32_t try_ms;    /**< millis() at the latest begin(). */
+  const uint8_t *busy; /**< What a client turned away gets, or NULL. */
+  size_t busy_len;     /**< Its length. */
 };
 
 /*=======================================================================================
@@ -182,6 +184,14 @@ void otelnet_arduino_close(otelnet_arduino_conn_t *conn);
 
 /** @brief Prepare the server around the application's @p server (not begun yet). */
 void otelnet_arduino_server_init(otelnet_arduino_server_t *s, WiFiServer *server);
+
+/**
+ * @brief Set what a client the server turns away gets before its connection closes ("Busy:
+ *        another client has the serial port\r\n"), sent as it is; NULL for nothing (the
+ *        default, which @c otelnet_arduino_server_init() sets). Kept by pointer.
+ */
+void otelnet_arduino_server_set_busy(otelnet_arduino_server_t *s, const uint8_t *text,
+                                     size_t len);
 
 /**
  * @brief Run the server's rule (see the file's description); call it on every pass of
