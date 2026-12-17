@@ -5,10 +5,12 @@ Generate cli/cli_version.h from the version file.
 Usage:
     python scripts/gen_version_header.py
 
-Reads <project-root>/version (format "X.Y.Z") and writes <project-root>/cli/cli_version.h
-and the version lines of the root library.properties and library.json. The output depends
-only on the version file, and a file is written only when its content changes: the header
-is tracked in git and included by every source, so a build must not rewrite it.
+Reads <project-root>/version (format "X.Y.Z") and writes <project-root>/cli/cli_version.h,
+its copy in the Arduino library (examples-embedded/Arduino/OpenLibCLI/src), and the version
+fields of library.properties and library.json, the root's and the Arduino library's. The
+output depends only on the version file, and a file is written only when its content
+changes: the header is tracked in git and included by every source, so a build must not
+rewrite it.
 """
 
 import os
@@ -20,9 +22,21 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.normpath(os.path.join(SCRIPT_DIR, ".."))
 VERSION_FILE = os.path.join(PROJECT_ROOT, "version")
 OUTPUT_FILE = os.path.join(PROJECT_ROOT, "cli", "cli_version.h")
-LIBRARY_PROPS = os.path.join(PROJECT_ROOT, "library.properties")
-LIBRARY_JSON = os.path.join(PROJECT_ROOT, "library.json")
+ARDUINO_LIB = os.path.join(PROJECT_ROOT, "examples-embedded", "Arduino", "OpenLibCLI")
+ARDUINO_HEADER = os.path.join(ARDUINO_LIB, "src", "cli_version.h")
 COPYRIGHT = "Copyright (c) 2026 Muhammad Hassaan Shah"
+
+PROPERTIES_VERSION = re.compile(r"(?m)^(version=)[^\r\n]*()")
+JSON_VERSION = re.compile(r'(?m)^(\s*"version"\s*:\s*")[^"]*(")')
+
+# The version fields: the root's library.properties and library.json, and the Arduino
+# library's.
+VERSION_RECORDS = (
+    (os.path.join(PROJECT_ROOT, "library.properties"), PROPERTIES_VERSION),
+    (os.path.join(PROJECT_ROOT, "library.json"), JSON_VERSION),
+    (os.path.join(ARDUINO_LIB, "library.properties"), PROPERTIES_VERSION),
+    (os.path.join(ARDUINO_LIB, "library.json"), JSON_VERSION),
+)
 
 
 def parse_version_file(path):
@@ -40,35 +54,20 @@ def parse_version_file(path):
     return int(major), int(minor), int(revision)
 
 
-def update_library_properties(version_str):
-    if not os.path.exists(LIBRARY_PROPS):
-        return
-    with open(LIBRARY_PROPS, "r") as f:
-        lines = f.readlines()
-    changed = False
-    for i, line in enumerate(lines):
-        if line.startswith("version="):
-            new = f"version={version_str}\n"
-            changed = (line != new)
-            lines[i] = new
-            break
-    if changed:
-        with open(LIBRARY_PROPS, "w", newline="\n", encoding="utf-8") as f:
-            f.writelines(lines)
-        print(f"  Updated  : library.properties -> version={version_str}")
-
-
-def update_library_json(version_str):
-    if not os.path.exists(LIBRARY_JSON):
-        return
-    with open(LIBRARY_JSON, "r", encoding="utf-8") as f:
-        text = f.read()
-    new = re.sub(r'(?m)^(  "version": ")[^"]*(",)$', r"\g<1>" + version_str + r"\g<2>", text,
-                 count=1)
-    if new != text:
-        with open(LIBRARY_JSON, "w", newline="\n", encoding="utf-8") as f:
-            f.write(new)
-        print(f'  Updated  : library.json -> "version": "{version_str}"')
+def update_version_record(path, pattern, version_str):
+    """Write the version into the one version field of path; every other byte, line endings
+    included, is kept. A file that isn't there (a package without it) is skipped."""
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8", newline="") as f:
+            text = f.read()
+        new, count = pattern.subn(r"\g<1>" + version_str + r"\g<2>", text)
+        if count != 1:
+            print(f"error: '{path}' must have one version field, found {count}", file=sys.stderr)
+            sys.exit(1)
+        if new != text:
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(new)
+            print(f"  Updated  : {os.path.relpath(path, PROJECT_ROOT)} -> {version_str}")
 
 
 def generate_header(major, minor, revision):
@@ -231,6 +230,20 @@ def write_header(content):
         print(f"[gen_version_header] Up to date: {OUTPUT_FILE}")
 
 
+def write_arduino_header(content):
+    """The Arduino library's copy of the header (its src/ mirrors cli/), when the library is
+    there; written only when its content changes."""
+    if os.path.isdir(os.path.dirname(ARDUINO_HEADER)):
+        old = None
+        if os.path.exists(ARDUINO_HEADER):
+            with open(ARDUINO_HEADER, "r", encoding="utf-8") as f:
+                old = f.read()
+        if old != content:
+            with open(ARDUINO_HEADER, "w", newline="\n", encoding="utf-8") as f:
+                f.write(content)
+            print(f"  Updated  : {os.path.relpath(ARDUINO_HEADER, PROJECT_ROOT)}")
+
+
 def main():
     if len(sys.argv) > 1:
         print(f"usage: {os.path.basename(sys.argv[0])}", file=sys.stderr)
@@ -241,11 +254,13 @@ def main():
         sys.exit(1)
 
     major, minor, revision = parse_version_file(VERSION_FILE)
-    write_header(generate_header(major, minor, revision))
+    content = generate_header(major, minor, revision)
+    write_header(content)
+    write_arduino_header(content)
 
     version_str = f"{major}.{minor}.{revision}"
-    update_library_properties(version_str)
-    update_library_json(version_str)
+    for path, pattern in VERSION_RECORDS:
+        update_version_record(path, pattern, version_str)
     print(f"  Version string : {version_str}")
 
 

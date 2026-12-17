@@ -7,8 +7,9 @@ Usage (normally through sync_arduino_lib.ps1, .sh or .bat, which pick the IDE fo
     python scripts/package-helpers/sync_arduino_lib.py --install-to <Arduino libraries folder>
 
 Steps, each only when the previous ones succeeded:
-1. scripts/gen_version_header.py: cli/cli_version.h, the root library.properties and
-   library.json from the version file.
+1. scripts/gen_version_header.py: cli/cli_version.h and its copy in the Arduino library's
+   src/, and the version fields of library.properties and library.json (the root's and the
+   Arduino library's), from the version file.
 2. The checks that need nothing written: the version file's format, cli/cli_version.h,
    one version field each in the Arduino library's library.properties and library.json,
    and the openwifilink and opentelnet submodules being checked out.
@@ -95,7 +96,7 @@ def mirror(dest_root, mapping):
 
 
 def run_gen_version_header():
-    """cli/cli_version.h, the root library.properties and library.json from the version file."""
+    """cli/cli_version.h, its Arduino copy and the version fields, from the version file."""
     result = subprocess.run([sys.executable, GEN_VERSION_HEADER], cwd=PROJECT_ROOT,
                             check=False)
     if result.returncode != 0:
