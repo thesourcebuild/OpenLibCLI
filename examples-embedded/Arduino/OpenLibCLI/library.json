@@ -31,7 +31,8 @@
     "espressif8266",
     "espressif32",
     "ststm32",
-    "rp2040"
+    "raspberrypi",
+    "renesas-ra"
   ],
   "build": {
     "srcDir": "src",
