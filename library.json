@@ -47,7 +47,8 @@
       "examples-embedded/Arduino/OpenLibCLI"
     ],
     "exclude": [
-      "examples-embedded/Arduino/OpenLibCLI/.pio"
+      "examples-embedded/Arduino/OpenLibCLI/.pio",
+      "**/wifi_credentials.h"
     ]
   }
 }
