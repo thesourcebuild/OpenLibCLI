@@ -7,9 +7,13 @@
  *
  * The core is plain C99 with static memory and runs from a bare-metal superloop or an RTOS
  * task: the caller calls owlink_poll() and waits the time it returns. A port
- * (owlink_port_t) adapts it to a platform. README.md describes the states, the
- * transition table, the port contract and the locking rules; SCENARIOS.md the tested
- * behaviour.
+ * (owlink_port_t) adapts it to a Wi-Fi driver; it knows no RTOS. Under an RTOS the
+ * application guards the manager with owlink_set_lock(), and a port that sees Wi-Fi events
+ * can wake the polling task through a wake hook (owlink_wake_fn_t). OpenRTOSAL (the
+ * submodule lib/OpenRTOSAL) has both for FreeRTOS, CMSIS-RTOS2, ThreadX, Zephyr, pthread and
+ * Win32, with the same shapes (rtosal_<rtos>_lock, rtosal_<rtos>_wake). README.md describes the
+ * states, the transition table, the port contract and the locking rules; SCENARIOS.md the
+ * tested behaviour.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -114,8 +118,29 @@ typedef struct
 } owlink_info_t;
 
 /**
+ * The lock hook (owlink_set_lock()): @p lock true takes the lock, waiting as long as it
+ * takes; false gives it back. True when done, false when it failed. The manager never nests
+ * it and never holds it across a port call or the event callback, so a plain (non-recursive)
+ * mutex is enough. Not from an interrupt. @p arg is the one given to owlink_set_lock(), first
+ * as in every hook here. The shape of OpenRTOSAL's rtosal_lock_fn_t, so its adapters
+ * (rtosal_freertos_lock, ...) pass in directly.
+ */
+typedef bool (*owlink_lock_fn_t)(void *arg, bool lock);
+
+/**
+ * A wake hook, for the ports that see Wi-Fi events (owlink_pico_w_set_wake(),
+ * owlink_esp_idf_set_wake()). The port calls it in its event context: it must return
+ * quickly, never block and never take the manager's lock, so it is not owlink_wake()
+ * itself (which takes it). It signals the task that polls; that task then calls
+ * owlink_wake() and owlink_poll(). @p arg is the one given with it. The shape of OpenRTOSAL's
+ * rtosal_wake_fn_t (rtosal_freertos_wake, ...).
+ */
+typedef void (*owlink_wake_fn_t)(void *arg);
+
+/**
  * Platform port: function pointers plus a context, passed back as the first argument.
- * The manager never holds its lock while it calls any of them.
+ * The manager never holds its lock while it calls any of them. A port knows no RTOS: the
+ * lock is the application's (owlink_set_lock()).
  */
 typedef struct
 {
@@ -134,9 +159,6 @@ typedef struct
   uint32_t (*now_ms)(void *ctx);
   /** 32 random bits, for the backoff jitter. */
   uint32_t (*rand32)(void *ctx);
-  /** Guard the manager's own fields; both NULL on bare metal. Never nested. */
-  void (*lock)(void *ctx);
-  void (*unlock)(void *ctx);
   /** Connection details; callable from any task. */
   void (*info)(void *ctx, owlink_info_t *out);
 } owlink_port_t;
@@ -165,6 +187,9 @@ typedef struct
   uint32_t failures;       /**< entries to BACKOFF */
   uint32_t disconnects;    /**< exits from CONNECTED */
   uint32_t radio_restarts;
+  /** The polling task's lock takes and gives that failed (owlink_set_lock()'s hook returned
+   *  false), early calls of owlink_poll() included; stored at its next successful take. */
+  uint32_t lock_failures;
   uint32_t failures_by_reason[OWLINK_REASON_COUNT];
   bool has_connected;
   uint64_t last_connect_ms; /**< the manager's clock at the latest entry to CONNECTED */
@@ -184,7 +209,9 @@ typedef struct
   owlink_counters_t counters;
   char ssid[OWLINK_SSID_MAX_LEN + 1U]; /**< the network in use or tried next (a copy) */
   uint8_t network;                      /**< its index in the list, from 0 */
-  uint8_t network_count;                /**< how many networks the list has (1 or more) */
+  /** How many networks the list has (1 or more). 0: the status could not be read (the lock
+   *  failed): every field is 0. */
+  uint8_t network_count;
   /** The network of the latest failure (a copy), or "" when unknown (after a change of
    *  networks). */
   char failure_ssid[OWLINK_SSID_MAX_LEN + 1U];
@@ -263,6 +290,8 @@ typedef struct
   uint8_t pending_count;
   owlink_event_cb_t event_cb;
   void *event_user;
+  owlink_lock_fn_t lock_fn; /* owlink_set_lock(); NULL: no lock */
+  void *lock_arg;
   bool initialised;
   bool run_requested;
   uint32_t tick_ms;  /* the latest now_ms() reading in clock_ms */
@@ -285,6 +314,15 @@ typedef struct
   uint32_t traffic_report_on; /* the connection that report is about */
   bool traffic_unproven;      /* since a NO_TRAFFIC failure, until traffic is reported OK */
   bool wake_requested;        /* owlink_wake(): the next poll runs at once */
+  /* The poller's own (no lock): a transition whose commit failed (the lock), kept for the
+   * next due poll's retry, and owlink_begin_join()'s owed leave() and FAILED. */
+  bool commit_pending;
+  owlink_event_id_t pending_id;
+  owlink_reason_t pending_reason;
+  int32_t pending_raw;
+  uint32_t pending_retry_ms;
+  bool pending_then_driver_error;
+  uint32_t lock_failures_unsaved; /* failed takes and gives, stored at the next good take */
 } owlink_t;
 
 /** Fill @p cfg with the documented defaults. */
@@ -296,9 +334,10 @@ void owlink_config_defaults(owlink_config_t *cfg);
  * spelling every port understands; an empty string is passed to the driver as it is (the
  * Pico SDK, for one, then joins with WPA2 and an empty key, which fails). Returns false for
  * a NULL manager, port or SSID, an SSID of 0 or more than OWLINK_SSID_MAX_LEN bytes, a
- * password of more than OWLINK_PASSWORD_MAX_LEN bytes, a port without a required function, a
- * lock without an unlock, or an invalid configuration (a zero period, timeout or backoff
- * base, a base above the maximum, or a jitter above 100 %).
+ * password of more than OWLINK_PASSWORD_MAX_LEN bytes, a port without a required function,
+ * or an invalid configuration (a zero period, timeout or backoff base, a base above the
+ * maximum, or a jitter above 100 %). It clears the whole manager, a lock set before
+ * included.
  */
 bool owlink_init(owlink_t *m, const owlink_port_t *port,
                  const owlink_config_t *cfg, const char *ssid,
@@ -346,6 +385,26 @@ bool owlink_set_networks(owlink_t *m, const owlink_network_t *networks, size_t c
 /** Set the event callback (NULL for none). */
 void owlink_set_event_cb(owlink_t *m, owlink_event_cb_t cb, void *user);
 
+/**
+ * Guard the manager with @p fn (NULL: no lock, as on bare metal), passing it @p arg. Every
+ * function that other tasks may call takes it, and so does owlink_poll() around the
+ * manager's own fields. OpenRTOSAL's adapters fit: owlink_set_lock(&wifi,
+ * rtosal_freertos_lock, mutex). Call it after owlink_init() / owlink_init_networks() (which
+ * clear it) and before any other task uses the manager, from a task with the kernel running:
+ * it tries the hook once (a take, then a give) and keeps it only when both succeed. Returns
+ * false for a NULL or uninitialised manager, or a hook that failed its trial (the manager then
+ * keeps the lock it had; none after init).
+ *
+ * When a take fails later, the call changes nothing: owlink_set_network(s) and the traffic
+ * reports return false; owlink_set_event_cb(), owlink_start(), owlink_stop() and
+ * owlink_wake() do nothing; owlink_get_status() gives a zeroed status (network_count 0);
+ * owlink_is_connected() false. owlink_poll() skips what it couldn't do under the lock, keeps a
+ * transition whose commit failed and retries only that commit at the next due poll (no
+ * repeated join(), leave() or radio_restart()), and counts its failures in
+ * counters.lock_failures.
+ */
+bool owlink_set_lock(owlink_t *m, owlink_lock_fn_t fn, void *arg);
+
 /** Request running / stopped. Only recorded (the last call wins); the next due
  *  owlink_poll() carries it out. Safe from any task and from the callback. */
 void owlink_start(owlink_t *m);
@@ -362,9 +421,10 @@ uint32_t owlink_poll(owlink_t *m);
 /**
  * Something changed (the port saw a Wi-Fi or address event): the next owlink_poll() runs
  * the state machine at once instead of returning the remaining wait. For an RTOS task that
- * sleeps until the time owlink_poll() returns and is woken early by the port (the ESP-IDF
- * port's owlink_esp_idf_notify_task()). Only recorded; safe from any task and from the
- * callback.
+ * sleeps until the time owlink_poll() returns and is woken early by the port's wake hook
+ * (owlink_pico_w_set_wake(), owlink_esp_idf_set_wake()); the task calls it once woken. Only
+ * recorded, under the lock; safe from any task and from the callback, not from an
+ * interrupt, and never as the wake hook itself.
  */
 void owlink_wake(owlink_t *m);
 
