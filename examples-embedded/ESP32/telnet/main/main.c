@@ -55,7 +55,7 @@ static uint32_t wifi_radio_restarts(void)
 {
   owlink_status_t status;
 
-  owlink_get_status(&s_wifi, &status);
+  (void)owlink_get_status(&s_wifi, &status); /* zeroed on a failure */
 
   return status.counters.radio_restarts;
 }
@@ -83,7 +83,7 @@ static void wifi_event(void *user, const owlink_event_t *event)
   switch (event->id)
   {
   case OWLINK_EVENT_CONNECTED:
-    owlink_get_info(&s_wifi, &info);
+    (void)owlink_get_info(&s_wifi, &info);
     printf("\r\n\r\nTelnet server listening on %u.%u.%u.%u:%d\r\n\r\n", (unsigned int)info.ip[0],
            (unsigned int)info.ip[1], (unsigned int)info.ip[2], (unsigned int)info.ip[3],
            CLI_TELNET_PORT);
@@ -117,6 +117,7 @@ static void wifi_task(void *arg)
 void app_main(void)
 {
   owlink_port_t port;
+  owlink_result_t result;
   bool wifi_running = false;
 
   esp_err_t ret = nvs_flash_init();
@@ -137,23 +138,28 @@ void app_main(void)
   ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
   /* Right after esp_wifi_init(): the WiFi configuration (the mode included) stays in RAM.
-   * It fails if the netif wasn't created. */
-  if (!owlink_esp_idf_port(&port))
+   * OWLINK_ERR_NOT_INIT if the netif wasn't created. */
+  result = owlink_esp_idf_port(&port);
+  if (result != OWLINK_OK)
   {
-    printf("WiFi port init failed\r\n");
-  }
-  else if (!owlink_init(&s_wifi, &port, NULL, CLI_WIFI_SSID, CLI_WIFI_PASSWORD))
-  {
-    printf("owlink_init failed\r\n");
+    printf("WiFi port init failed: %s\r\n", owlink_result_name(result));
   }
   else
   {
-    owlink_set_event_cb(&s_wifi, wifi_event, NULL);
+    result = owlink_init(&s_wifi, &port, NULL, CLI_WIFI_SSID, CLI_WIFI_PASSWORD);
+    if (result != OWLINK_OK)
+    {
+      printf("owlink_init failed: %s\r\n", owlink_result_name(result));
+    }
+  }
+  if (result == OWLINK_OK)
+  {
+    (void)owlink_set_event_cb(&s_wifi, wifi_event, NULL);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     /* The boot bring-up; after repeated failures the manager restarts the radio itself. */
     ESP_ERROR_CHECK(esp_wifi_start());
     printf("Connecting to %s ...\r\n", CLI_WIFI_SSID);
-    owlink_start(&s_wifi);
+    (void)owlink_start(&s_wifi);
     wifi_running = (xTaskCreate(wifi_task, "owlink", CLI_WIFI_TASK_STACK_BYTES, NULL,
                                 CLI_WIFI_TASK_PRIORITY, NULL) == pdPASS);
     if (!wifi_running)

@@ -261,18 +261,23 @@ void setup(void) {
 
   owlink_port_t port;
   owlink_config_t config;
+  owlink_result_t result;
 
-  owlink_config_defaults(&config);
+  (void)owlink_config_defaults(&config);
 #if defined(ARDUINO_UNOWIFIR4)
   /* Every status read is a serial round trip to the WiFi module. */
   config.poll_period_ms = 250U;
 #endif
   /* The port first: it sets the core up (and, on ESP32, sees the first STA_START). */
-  if (!owlink_arduino_port(&port) ||
-      !owlink_init(&s_wifi, &port, &config, CLI_WIFI_SSID, CLI_WIFI_PASSWORD)) {
-    Serial.println("WiFi manager could not start.");
+  result = owlink_arduino_port(&port);
+  if (result == OWLINK_OK) {
+    result = owlink_init(&s_wifi, &port, &config, CLI_WIFI_SSID, CLI_WIFI_PASSWORD);
+  }
+  if (result != OWLINK_OK) {
+    Serial.print("WiFi manager could not start: ");
+    Serial.println(owlink_result_name(result));
   } else {
-    owlink_set_event_cb(&s_wifi, wifi_event, NULL);
+    (void)owlink_set_event_cb(&s_wifi, wifi_event, NULL);
 #if !defined(ARDUINO_UNOWIFIR4)
     /* The boot bring-up (WiFiS3 has no mode(): its begin() selects station mode). */
     WiFi.mode(WIFI_STA);
@@ -280,7 +285,7 @@ void setup(void) {
     Serial.print("Connecting to ");
     Serial.print(CLI_WIFI_SSID);
     Serial.println(" ...");
-    owlink_start(&s_wifi); /* the server starts once it is connected */
+    (void)owlink_start(&s_wifi); /* the server starts once it is connected */
   }
 }
 
@@ -334,7 +339,7 @@ void loop(void) {
 static uint32_t wifi_radio_restarts(void) {
   owlink_status_t status;
 
-  owlink_get_status(&s_wifi, &status);
+  (void)owlink_get_status(&s_wifi, &status); /* zeroed on a failure */
 
   return status.counters.radio_restarts;
 }

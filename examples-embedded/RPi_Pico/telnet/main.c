@@ -137,7 +137,7 @@ static uint32_t wifi_radio_restarts(void)
 {
   owlink_status_t status;
 
-  owlink_get_status(&s_wifi, &status);
+  (void)owlink_get_status(&s_wifi, &status); /* zeroed on a failure */
 
   return status.counters.radio_restarts;
 }
@@ -168,7 +168,7 @@ static void wifi_event(void *user, const owlink_event_t *event)
   switch (event->id)
   {
   case OWLINK_EVENT_CONNECTED:
-    owlink_get_info(&s_wifi, &info);
+    (void)owlink_get_info(&s_wifi, &info);
     printf("\nWiFi connected: %u.%u.%u.%u (telnet port %u)\n", (unsigned int)info.ip[0],
            (unsigned int)info.ip[1], (unsigned int)info.ip[2], (unsigned int)info.ip[3],
            CLI_TELNET_PORT);
@@ -307,6 +307,7 @@ int main(void)
   int result = -1; /* main() only returns when WiFi could not be initialised */
   uint32_t start;
   owlink_port_t port;
+  owlink_result_t wifi_result;
 
   stdio_init_all();
 
@@ -323,21 +324,29 @@ int main(void)
   else
   {
     otelnet_pico_init(&s_conn, s_ring, sizeof(s_ring));
-    owlink_pico_w_port(&port);
-    if (!owlink_init(&s_wifi, &port, NULL, CLI_WIFI_SSID, CLI_WIFI_PASSWORD))
+    wifi_result = owlink_pico_w_port(&port);
+    if (wifi_result != OWLINK_OK)
     {
-      printf("owlink_init failed\n");
+      printf("owlink_pico_w_port failed: %s\n", owlink_result_name(wifi_result));
     }
     else
     {
-      owlink_set_event_cb(&s_wifi, wifi_event, NULL);
+      wifi_result = owlink_init(&s_wifi, &port, NULL, CLI_WIFI_SSID, CLI_WIFI_PASSWORD);
+      if (wifi_result != OWLINK_OK)
+      {
+        printf("owlink_init failed: %s\n", owlink_result_name(wifi_result));
+      }
+    }
+    if (wifi_result == OWLINK_OK)
+    {
+      (void)owlink_set_event_cb(&s_wifi, wifi_event, NULL);
       /* The boot bring-up; after repeated failures the manager restarts the radio itself. */
       cyw43_arch_enable_sta_mode();
 #if CLI_WIFI_DIAG
       cyw43_state.trace_flags |= CYW43_TRACE_ASYNC_EV; /* log every WiFi event until joined */
 #endif
       printf("Connecting to %s ...\n", CLI_WIFI_SSID);
-      owlink_start(&s_wifi);
+      (void)owlink_start(&s_wifi);
 
       /* Superloop: no task blocks or sleeps (owlink_poll() limits its own rate). */
       while (1)

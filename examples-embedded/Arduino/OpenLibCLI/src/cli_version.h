@@ -42,7 +42,7 @@ extern "C" {
 #define CLI_VERSION_MINOR 9
 
 /** @brief Revision / patch number. Incremented on bug-fix releases. */
-#define CLI_VERSION_REVISION 8
+#define CLI_VERSION_REVISION 9
 
 /**
  * @brief Packed version word: 0x00MMmmrr (major, minor, revision).
@@ -77,7 +77,7 @@ extern "C" {
 #define CLI_VERSION_XSTR(v) CLI_VERSION_STR(v)
 
 /**
- * @brief Human-readable version string, for example @c "0.9.8".
+ * @brief Human-readable version string, for example @c "0.9.9".
  *
  * Built from the individual numeric components via the stringify helpers.
  */

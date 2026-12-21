@@ -114,8 +114,8 @@ static void connect_manager(void)
   port.rand32 = fake_rand32;
   port.info = fake_info;
   s_joined = false;
-  ASSERT_TRUE(owlink_init(&s_mgr, &port, NULL, "TestNet", "secret-pass"));
-  owlink_start(&s_mgr);
+  ASSERT_TRUE(owlink_init(&s_mgr, &port, NULL, "TestNet", "secret-pass") == OWLINK_OK);
+  ASSERT_TRUE(owlink_start(&s_mgr) == OWLINK_OK);
   for (i = 0; i < 10; i++)
   {
     s_clock += 100U;

@@ -33,7 +33,7 @@ static int8_t cmd_show_wifi(cli_struct_t *cli, const char *cmd, cli_argc_t argc,
   }
   else
   {
-    owlink_status_lines(s_mgr, cli_wifi_line, cli);
+    (void)owlink_status_lines(s_mgr, cli_wifi_line, cli); /* its own line on a failure */
     rc = CLI_OK;
   }
 
