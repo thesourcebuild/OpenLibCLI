@@ -20,9 +20,9 @@
 #define OWLINK_BACKOFF_N_MAX 31U
 
 /* owlink_t.traffic_report: the application's latest report about one connection. */
-#define OWLINK_TRAFFIC_NONE       0U
+#define OWLINK_TRAFFIC_NONE 0U
 #define OWLINK_TRAFFIC_NO_TRAFFIC 1U
-#define OWLINK_TRAFFIC_OK         2U
+#define OWLINK_TRAFFIC_OK 2U
 
 /*---------------------------------------------------------------------------------------
  * Helpers
@@ -125,9 +125,9 @@ static uint32_t owlink_since(uint32_t now, uint32_t then)
 
 /* Bring the manager's clock up to the now_ms() reading @p tick and return it. The clock
  * adds up the differences between readings, so it runs on past the 2^32 wrap of now_ms()
- * (49.7 days): a state can last any time. The poller reads now_ms() at least once per poll
- * period, far more often than the wrap. The caller holds the lock (owlink_get_status()
- * reads the clock). */
+ * (49.7 days): a state can last any time. The poll's take stores it up to a reading made just
+ * before that take, far more often than the wrap. The caller holds the lock
+ * (owlink_get_status() reads the clock). */
 static uint64_t owlink_clock_locked(owlink_t *m, uint32_t tick)
 {
   m->clock_ms += (uint64_t)owlink_since(tick, m->tick_ms);
@@ -135,23 +135,12 @@ static uint64_t owlink_clock_locked(owlink_t *m, uint32_t tick)
   return m->clock_ms;
 }
 
-/* The poller's clock. Without the lock it is worked out, not stored: only the poller writes
- * clock_ms and tick_ms, so it may read them. */
-static uint64_t owlink_clock(owlink_t *m, uint32_t tick)
+/* The manager's clock at the now_ms() reading @p tick, worked out without storing it. Only
+ * the poller writes clock_ms and tick_ms (under the lock), so the poller may read them
+ * without it. */
+static uint64_t owlink_clock_now(const owlink_t *m, uint32_t tick)
 {
-  uint64_t now;
-
-  if (owlink_poller_lock(m))
-  {
-    now = owlink_clock_locked(m, tick);
-    owlink_poller_unlock(m);
-  }
-  else
-  {
-    now = m->clock_ms + (uint64_t)owlink_since(tick, m->tick_ms);
-  }
-
-  return now;
+  return m->clock_ms + (uint64_t)owlink_since(tick, m->tick_ms);
 }
 
 /* Network @p index of the list (owlink_init()'s single network when there is no list). */
@@ -206,7 +195,7 @@ static bool owlink_reason_is_restartable(owlink_reason_t reason)
  * an unclassified join failure (no link existed yet); a reading without a usable reason is
  * read the same way while joining, and as a lost link otherwise. */
 static owlink_reason_t owlink_failed_reason(const owlink_link_status_t *link,
-                                         bool joining)
+                                            bool joining)
 {
   owlink_reason_t reason = link->reason;
 
@@ -230,8 +219,8 @@ static owlink_reason_t owlink_failed_reason(const owlink_link_status_t *link,
 }
 
 /* The reason a join that timed out ends with: associated without an address is a DHCP
- * timeout; a failure the platform still shows (a JOINING reading's reason) is the attempt's
- * result; otherwise nothing associated in time. */
+ * timeout; a failure this attempt met while the platform retries (a JOINING reading's
+ * reason) is the attempt's result; otherwise nothing associated in time. */
 static owlink_reason_t owlink_join_timeout_reason(const owlink_link_status_t *link)
 {
   owlink_reason_t reason = OWLINK_REASON_JOIN_TIMEOUT;
@@ -318,8 +307,8 @@ static void owlink_swap_networks_locked(owlink_t *m)
  * lock and changes the state in the same locked section, so owlink_get_status() never
  * sees the one without the other. */
 static void owlink_account_locked(owlink_t *m, owlink_state_t from,
-                               owlink_event_id_t id, owlink_reason_t reason,
-                               int32_t raw, uint32_t retry_ms, uint64_t now)
+                                  owlink_event_id_t id, owlink_reason_t reason,
+                                  int32_t raw, uint32_t retry_ms, uint64_t now)
 {
   if (from == OWLINK_STATE_CONNECTED)
   {
@@ -591,12 +580,15 @@ static void owlink_leaving_is_down(owlink_link_status_t *link)
   }
 }
 
-static void owlink_step_starting(owlink_t *m, uint64_t now)
+static bool owlink_step_starting(owlink_t *m, uint64_t now)
 {
   owlink_link_status_t link;
+  uint64_t elapsed = owlink_in_state(m, now);
+  bool join_deferred;
 
   owlink_read_link(m, &link);
-  if (owlink_join_waits(m, &link, owlink_in_state(m, now)))
+  join_deferred = owlink_join_waits(m, &link, elapsed);
+  if (join_deferred)
   {
     /* The previous association is still leaving: join at a later poll. */
   }
@@ -604,7 +596,7 @@ static void owlink_step_starting(owlink_t *m, uint64_t now)
   {
     owlink_begin_join(m);
   }
-  else if (owlink_in_state(m, now) >= m->cfg.start_timeout_ms)
+  else if (elapsed >= m->cfg.start_timeout_ms)
   {
     owlink_fail(m, OWLINK_REASON_DRIVER_ERROR, link.raw);
   }
@@ -612,6 +604,8 @@ static void owlink_step_starting(owlink_t *m, uint64_t now)
   {
     /* Waiting for the interface. */
   }
+
+  return join_deferred;
 }
 
 static void owlink_step_joining(owlink_t *m, uint64_t now)
@@ -644,37 +638,42 @@ static void owlink_step_joining(owlink_t *m, uint64_t now)
   }
 }
 
-/* Take the application's traffic report if it is of @p kind and about the current
- * connection: true when it was, and the slot is then empty. A report about an earlier
- * connection never matches. */
-static bool owlink_take_traffic_report(owlink_t *m, uint8_t kind)
+/* Take the application's traffic report about the current connection: its kind
+ * (OWLINK_TRAFFIC_OK or OWLINK_TRAFFIC_NO_TRAFFIC), and the slot is then empty. A report about
+ * an earlier connection never matches: OWLINK_TRAFFIC_NONE. So is a failed take, and the
+ * report then stays queued for the next poll. */
+static uint8_t owlink_take_traffic_report(owlink_t *m)
 {
-  bool taken = false;
+  uint8_t kind = OWLINK_TRAFFIC_NONE;
 
-  /* Without the lock the report isn't taken: it stays queued for the next poll. */
   if (owlink_poller_lock(m))
   {
-    taken = (m->traffic_report == kind) && (m->traffic_report_on == m->connection);
-    if (taken)
+    if ((m->traffic_report != OWLINK_TRAFFIC_NONE) &&
+        (m->traffic_report_on == m->connection))
     {
+      kind = m->traffic_report;
       m->traffic_report = OWLINK_TRAFFIC_NONE;
     }
     owlink_poller_unlock(m);
   }
 
-  return taken;
+  return kind;
 }
 
 static void owlink_step_connected(owlink_t *m)
 {
   owlink_link_status_t link;
+  uint8_t report;
 
   owlink_read_link(m, &link);
   owlink_leaving_is_down(&link);
-  /* Traffic reported OK, right after the read (a report made during it counts) and before
-   * the driver's rows: it proves this connection whatever the reading. After a NO_TRAFFIC
-   * failure the escalation starts over. */
-  if (owlink_take_traffic_report(m, OWLINK_TRAFFIC_OK) && m->traffic_unproven)
+  /* The application's report, taken once, right after the read (a report made during it
+   * counts) and before the driver's rows. OK proves this connection whatever the reading:
+   * after a NO_TRAFFIC failure the escalation starts over. NO_TRAFFIC counts only when the
+   * link reads UP; otherwise the driver's row wins and the report goes with this connection
+   * (the next one gets a new number). */
+  report = owlink_take_traffic_report(m);
+  if ((report == OWLINK_TRAFFIC_OK) && m->traffic_unproven)
   {
     m->traffic_unproven = false;
     m->restartable_failures = 0U;
@@ -684,13 +683,13 @@ static void owlink_step_connected(owlink_t *m)
   {
     /* The driver rejoins by itself: a disconnect, not a failure. */
     (void)owlink_transition(m, OWLINK_EVENT_LINK_INTERRUPTED, OWLINK_REASON_LINK_LOST, 0,
-                   0U);
+                            0U);
   }
   else if (link.link == OWLINK_LINK_NO_IP)
   {
     /* The address went while the link stayed: DHCP renews by itself. */
     (void)owlink_transition(m, OWLINK_EVENT_LINK_INTERRUPTED, OWLINK_REASON_IP_LOST, 0,
-                   0U);
+                            0U);
   }
   else if (link.link == OWLINK_LINK_DOWN)
   {
@@ -709,7 +708,7 @@ static void owlink_step_connected(owlink_t *m)
   else
   {
     /* UP, but the application's check may have seen no traffic: rejoin. */
-    if (owlink_take_traffic_report(m, OWLINK_TRAFFIC_NO_TRAFFIC))
+    if (report == OWLINK_TRAFFIC_NO_TRAFFIC)
     {
       owlink_leave(m);
       owlink_fail(m, OWLINK_REASON_NO_TRAFFIC, 0);
@@ -752,11 +751,13 @@ static void owlink_step_recovering(owlink_t *m, uint64_t now)
   }
 }
 
-static void owlink_step_backoff(owlink_t *m, uint64_t now)
+static bool owlink_step_backoff(owlink_t *m, uint64_t now)
 {
   owlink_link_status_t link;
+  uint64_t elapsed = owlink_in_state(m, now);
+  bool join_deferred = false;
 
-  if (owlink_in_state(m, now) >= m->backoff_ms)
+  if (elapsed >= m->backoff_ms)
   {
     if ((m->cfg.restart_after_failures != 0U) &&
         (m->restartable_failures >= m->cfg.restart_after_failures))
@@ -767,11 +768,12 @@ static void owlink_step_backoff(owlink_t *m, uint64_t now)
     else
     {
       owlink_read_link(m, &link);
+      join_deferred = owlink_join_waits(m, &link, elapsed - m->backoff_ms);
       if (link.link == OWLINK_LINK_OFF)
       {
         (void)owlink_transition(m, OWLINK_EVENT_INTERFACE_OFF, OWLINK_REASON_NONE, 0, 0U);
       }
-      else if (owlink_join_waits(m, &link, owlink_in_state(m, now) - m->backoff_ms))
+      else if (join_deferred)
       {
         /* The previous association is still leaving: join at a later poll. */
       }
@@ -781,34 +783,18 @@ static void owlink_step_backoff(owlink_t *m, uint64_t now)
       }
     }
   }
+
+  return join_deferred;
 }
 
-/* The requests first, in this order: stop, start, a change of networks; then the state's
- * step. A change of networks is carried out in the commit of STOPPED, STARTED or
- * NETWORK_CHANGED (the latest request, also one made during this poll's leave()), or here
- * in IDLE without a start, with no event. */
-static bool owlink_step(owlink_t *m, uint64_t now)
+/* The requests first, in this order: stop, start, a change of networks (@p run and @p change,
+ * read in the poll's take); then the state's step. A change of networks is carried out in the
+ * commit of STOPPED, STARTED or NETWORK_CHANGED (the latest request, also one made during this
+ * poll's leave()), or here in IDLE without a start, under the lock, with no event (a failed
+ * take leaves it pending for the next due poll). True unless a commit failed. */
+static bool owlink_step(owlink_t *m, uint64_t now, bool run, bool change, bool *join_deferred)
 {
-  bool run = false;
-  bool change = false;
-  bool read = owlink_poller_lock(m);
-
-  if (read)
-  {
-    run = m->run_requested;
-    if (!run && (m->state == OWLINK_STATE_IDLE))
-    {
-      owlink_swap_networks_locked(m);
-    }
-    change = m->change_pending;
-    owlink_poller_unlock(m);
-  }
-
-  if (!read)
-  {
-    /* The requests couldn't be read: no step this poll. */
-  }
-  else if (!run && (m->state != OWLINK_STATE_IDLE))
+  if (!run && (m->state != OWLINK_STATE_IDLE))
   {
     owlink_leave(m);
     (void)owlink_transition(m, OWLINK_EVENT_STOPPED, OWLINK_REASON_NONE, 0, 0U);
@@ -827,7 +813,7 @@ static bool owlink_step(owlink_t *m, uint64_t now)
     switch (m->state)
     {
     case OWLINK_STATE_STARTING:
-      owlink_step_starting(m, now);
+      *join_deferred = owlink_step_starting(m, now);
       break;
     case OWLINK_STATE_JOINING:
       owlink_step_joining(m, now);
@@ -839,30 +825,35 @@ static bool owlink_step(owlink_t *m, uint64_t now)
       owlink_step_recovering(m, now);
       break;
     case OWLINK_STATE_BACKOFF:
-      owlink_step_backoff(m, now);
+      *join_deferred = owlink_step_backoff(m, now);
       break;
     default:
-      /* IDLE: nothing to do until a start request. */
+      /* IDLE without a start: only a pending change of networks to make. */
+      if (change && owlink_poller_lock(m))
+      {
+        owlink_swap_networks_locked(m);
+        owlink_poller_unlock(m);
+      }
       break;
     }
   }
 
-  return read && !m->commit_pending;
+  return !m->commit_pending;
 }
 
-/* Time until the next due poll: the poll period, or less when the state's timer ends
- * sooner. */
-static uint32_t owlink_next_wait(const owlink_t *m, uint64_t now)
+/* Use the state's deadline unless this step deferred a join: then the leave deadline
+ * applies instead. A newly entered BACKOFF may already be due. */
+static uint32_t owlink_next_wait(const owlink_t *m, uint64_t now, bool join_deferred)
 {
   uint32_t wait = m->cfg.poll_period_ms;
-  uint32_t timeout = 0U;
+  uint64_t timeout = 0U;
   bool timed = true;
   uint64_t elapsed;
 
   switch (m->state)
   {
   case OWLINK_STATE_STARTING:
-    timeout = m->cfg.start_timeout_ms;
+    timeout = join_deferred ? m->cfg.leave_timeout_ms : m->cfg.start_timeout_ms;
     break;
   case OWLINK_STATE_JOINING:
     timeout = m->cfg.join_timeout_ms;
@@ -871,14 +862,10 @@ static uint32_t owlink_next_wait(const owlink_t *m, uint64_t now)
     timeout = m->cfg.recovery_timeout_ms;
     break;
   case OWLINK_STATE_BACKOFF:
-    /* Past the delay, the join can only be waiting for a LEAVING port: the next poll is due
-     * within the leave timeout (the poll period at most), never at once. */
     timeout = m->backoff_ms;
-    if (owlink_in_state(m, now) >= (uint64_t)timeout)
+    if (join_deferred)
     {
-      timeout = (uint32_t)(((uint64_t)timeout + (uint64_t)m->cfg.leave_timeout_ms > UINT32_MAX)
-                               ? UINT32_MAX
-                               : (timeout + m->cfg.leave_timeout_ms));
+      timeout += m->cfg.leave_timeout_ms;
     }
     break;
   default:
@@ -921,10 +908,12 @@ static size_t owlink_text_len(const char *text, size_t limit)
 }
 
 /* An SSID of 1 to OWLINK_SSID_MAX_LEN bytes (else OWLINK_ERR_SSID), and no password or one of
- * at most OWLINK_PASSWORD_MAX_LEN bytes (else OWLINK_ERR_PASSWORD). A driver copies them into
- * fixed fields: the cyw43 driver copies the SSID into a 36-byte buffer without checking its
- * length. */
-static owlink_result_t owlink_check_credentials(const char *ssid, const char *password)
+ * at most OWLINK_PASSWORD_MAX_LEN bytes (else OWLINK_ERR_PASSWORD); no password only on a
+ * @p port that can join an open network (else OWLINK_ERR_UNSUPPORTED). A driver copies them
+ * into fixed fields: the cyw43 driver copies the SSID into a 36-byte buffer without checking
+ * its length. */
+static owlink_result_t owlink_check_credentials(const owlink_port_t *port, const char *ssid,
+                                                const char *password)
 {
   owlink_result_t result = OWLINK_OK;
 
@@ -937,6 +926,10 @@ static owlink_result_t owlink_check_credentials(const char *ssid, const char *pa
            (owlink_text_len(password, OWLINK_PASSWORD_MAX_LEN) > OWLINK_PASSWORD_MAX_LEN))
   {
     result = OWLINK_ERR_PASSWORD;
+  }
+  else if ((password == NULL) && port->no_open_networks)
+  {
+    result = OWLINK_ERR_UNSUPPORTED;
   }
   else
   {
@@ -987,9 +980,11 @@ static owlink_result_t owlink_check_config(const owlink_config_t *cfg)
 }
 
 /* A list (else OWLINK_ERR_NULL) of 1 to OWLINK_NETWORKS_MAX networks (else
- * OWLINK_ERR_NETWORKS), each with credentials owlink_init() accepts (else the first bad
- * entry's code). The count is checked before it is narrowed to the manager's uint8_t. */
-static owlink_result_t owlink_check_networks(const owlink_network_t *networks, size_t count)
+ * OWLINK_ERR_NETWORKS), each with credentials owlink_init() accepts on @p port (else the
+ * first bad entry's code). The count is checked before it is narrowed to the manager's
+ * uint8_t. */
+static owlink_result_t owlink_check_networks(const owlink_port_t *port,
+                                             const owlink_network_t *networks, size_t count)
 {
   owlink_result_t result = OWLINK_OK;
 
@@ -1007,7 +1002,7 @@ static owlink_result_t owlink_check_networks(const owlink_network_t *networks, s
 
     while ((result == OWLINK_OK) && (i < count))
     {
-      result = owlink_check_credentials(networks[i].ssid, networks[i].password);
+      result = owlink_check_credentials(port, networks[i].ssid, networks[i].password);
       i++;
     }
   }
@@ -1090,11 +1085,11 @@ static owlink_result_t owlink_init_manager(owlink_t *m, const owlink_port_t *por
   {
     if (single != NULL)
     {
-      result = owlink_check_credentials(single->ssid, single->password);
+      result = owlink_check_credentials(port, single->ssid, single->password);
     }
     else
     {
-      result = owlink_check_networks(networks, count);
+      result = owlink_check_networks(port, networks, count);
     }
   }
 
@@ -1164,7 +1159,7 @@ owlink_result_t owlink_set_network(owlink_t *m, const char *ssid, const char *pa
 
   if (result == OWLINK_OK)
   {
-    result = owlink_check_credentials(ssid, password);
+    result = owlink_check_credentials(&m->port, ssid, password);
   }
   if (result == OWLINK_OK)
   {
@@ -1182,7 +1177,7 @@ owlink_result_t owlink_set_networks(owlink_t *m, const owlink_network_t *network
 
   if (result == OWLINK_OK)
   {
-    result = owlink_check_networks(networks, count);
+    result = owlink_check_networks(&m->port, networks, count);
   }
   if (result == OWLINK_OK)
   {
@@ -1298,30 +1293,44 @@ owlink_result_t owlink_wake(owlink_t *m)
 uint32_t owlink_poll(owlink_t *m)
 {
   uint32_t wait = OWLINK_DEFAULT_POLL_PERIOD_MS; /* a NULL or uninitialised manager */
-  uint32_t tick;
-  uint32_t elapsed;
 
   if ((m != NULL) && m->initialised)
   {
+    uint32_t tick;
     bool woken = false;
-    bool done;
+    bool read = false;
+    bool run = false;
+    bool change = false;
+    bool join_deferred = false;
+    bool done = false;
+    bool due;
 
-    /* While a commit is pending only that commit is retried: the wake flag isn't read.
-     * Without the lock the flag reads as not woken and stays set. */
+    /* One take: the wake flag and the requests, and the clock stored up to a reading made
+     * just before it. The time that decides is read after it: the take can block, and
+     * now_ms() is a port call, never made with the lock held. While a commit is pending only
+     * that commit is retried and the take isn't made; when the take fails the flag reads as
+     * not woken and stays set. */
     if (!m->commit_pending)
     {
-      if (owlink_poller_lock(m))
+      uint32_t before = owlink_now(m);
+
+      read = owlink_poller_lock(m);
+      if (read)
       {
         woken = m->wake_requested;
         m->wake_requested = false;
+        (void)owlink_clock_locked(m, before);
+        run = m->run_requested;
+        change = m->change_pending;
         owlink_poller_unlock(m);
       }
     }
     tick = owlink_now(m);
-    elapsed = owlink_since(tick, m->poll_ms);
-    if (m->polled && !woken && (elapsed < m->wait_ms))
+    due = !m->polled || woken || (owlink_since(tick, m->poll_ms) >= m->wait_ms);
+
+    if (!due)
     {
-      wait = m->wait_ms - elapsed;
+      wait = m->wait_ms - owlink_since(tick, m->poll_ms);
     }
     else
     {
@@ -1329,14 +1338,19 @@ uint32_t owlink_poll(owlink_t *m)
       {
         done = owlink_retry_commit(m);
       }
+      else if (read)
+      {
+        done = owlink_step(m, owlink_clock_now(m, tick), run, change, &join_deferred);
+      }
       else
       {
-        done = owlink_step(m, owlink_clock(m, tick));
+        /* The take failed: no step this poll. */
       }
-      /* Measured after the step: a port call may have taken a while. A step the lock cut
+      /* Measured after the step: a port call may have taken a while. A poll the lock cut
        * short waits a poll period (the state's own next wait may be 0 by now). */
       tick = owlink_now(m);
-      wait = done ? owlink_next_wait(m, owlink_clock(m, tick)) : m->cfg.poll_period_ms;
+      wait = done ? owlink_next_wait(m, owlink_clock_now(m, tick), join_deferred)
+                  : m->cfg.poll_period_ms;
       m->polled = true;
       m->poll_ms = tick;
       m->wait_ms = wait;
@@ -1482,8 +1496,8 @@ owlink_result_t owlink_report_traffic_ok(owlink_t *m, uint32_t connection)
 const char *owlink_result_name(owlink_result_t result)
 {
   static const char *const names[OWLINK_RESULT_COUNT] = {
-      "OK",          "ERR_NULL",  "ERR_NOT_INIT", "ERR_SSID",          "ERR_PASSWORD",
-      "ERR_NETWORKS", "ERR_CONFIG", "ERR_PORT",    "ERR_LOCK",          "ERR_UNLOCK",
+      "OK", "ERR_NULL", "ERR_NOT_INIT", "ERR_SSID", "ERR_PASSWORD",
+      "ERR_NETWORKS", "ERR_CONFIG", "ERR_PORT", "ERR_LOCK", "ERR_UNLOCK",
       "ERR_NOT_CONNECTED", "ERR_STALE", "ERR_UNSUPPORTED", "ERR_PLATFORM"};
   const char *name = "?";
 
@@ -1513,9 +1527,9 @@ const char *owlink_state_name(owlink_state_t state)
 const char *owlink_reason_name(owlink_reason_t reason)
 {
   static const char *const names[OWLINK_REASON_COUNT] = {
-      "NONE",         "AUTH_FAILED",  "AP_NOT_FOUND", "ASSOC_FAILED",
+      "NONE", "AUTH_FAILED", "AP_NOT_FOUND", "ASSOC_FAILED",
       "CONNECT_FAILED", "DHCP_TIMEOUT", "JOIN_TIMEOUT", "LINK_LOST",
-      "IP_LOST",      "RECOVERY_TIMEOUT", "DRIVER_ERROR", "NO_TRAFFIC"};
+      "IP_LOST", "RECOVERY_TIMEOUT", "DRIVER_ERROR", "NO_TRAFFIC"};
   const char *name = "?";
 
   if ((unsigned int)reason < (unsigned int)OWLINK_REASON_COUNT) /* a negative value too */
@@ -1529,8 +1543,8 @@ const char *owlink_reason_name(owlink_reason_t reason)
 const char *owlink_event_name(owlink_event_id_t id)
 {
   static const char *const names[OWLINK_EVENT_COUNT] = {
-      "STARTED", "JOINING",         "CONNECTED",     "LINK_INTERRUPTED",
-      "FAILED",  "RADIO_RESTARTED", "INTERFACE_OFF", "STOPPED", "DISCONNECTED",
+      "STARTED", "JOINING", "CONNECTED", "LINK_INTERRUPTED",
+      "FAILED", "RADIO_RESTARTED", "INTERFACE_OFF", "STOPPED", "DISCONNECTED",
       "NETWORK_CHANGED"};
   const char *name = "?";
 

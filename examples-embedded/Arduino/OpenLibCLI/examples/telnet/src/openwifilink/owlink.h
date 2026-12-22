@@ -85,8 +85,8 @@ typedef enum
 typedef struct
 {
   owlink_link_t link;
-  /** FAILED: the failure. JOINING: a failure still shown from before (MicroPython ESP32), the
-   *  result if the join times out. Else NONE. docs/ports.md#writing-a-port */
+  /** FAILED: the failure. JOINING: a failure this attempt met while the platform retries,
+   *  the result if the join times out. Else NONE. docs/ports.md#the-link-reading */
   owlink_reason_t reason;
   int32_t raw;                   /**< the platform's own code, shown in the status lines */
 } owlink_link_status_t;
@@ -139,6 +139,9 @@ typedef struct
   uint32_t (*rand32)(void *ctx);
   /** Connection details; callable from any task. */
   void (*info)(void *ctx, owlink_info_t *out);
+  /** True when the port can't join an open network (a NULL password): owlink_init() and
+   *  owlink_set_network(s) then return OWLINK_ERR_UNSUPPORTED for one. false: it can. */
+  bool no_open_networks;
 } owlink_port_t;
 
 /** Configuration; owlink_config_defaults() gives the defaults. docs/api.md#owlink_config_t */

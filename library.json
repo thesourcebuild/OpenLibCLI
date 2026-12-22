@@ -1,6 +1,6 @@
 {
   "name": "OpenLibCLI",
-  "version": "0.9.9",
+  "version": "0.9.10",
   "description": "Static-memory command-line interface engine for Arduino targets with transport adapters for UART and Telnet-style sessions.",
   "keywords": [
     "arduino",
