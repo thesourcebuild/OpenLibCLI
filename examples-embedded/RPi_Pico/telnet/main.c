@@ -51,6 +51,18 @@
 #define CLI_WIFI_DIAG 0
 #endif
 
+/* Set to 1 to time the main loop: a pass of CLI_LOOP_TRACE_SLOW_US or more prints its parts,
+ * and every CLI_LOOP_TRACE_PERIOD_MS the slowest time of each part is printed. */
+#ifndef CLI_LOOP_TRACE
+#define CLI_LOOP_TRACE 0
+#endif
+#ifndef CLI_LOOP_TRACE_SLOW_US
+#define CLI_LOOP_TRACE_SLOW_US 20000U
+#endif
+#ifndef CLI_LOOP_TRACE_PERIOD_MS
+#define CLI_LOOP_TRACE_PERIOD_MS 5000U
+#endif
+
 /* Telnet server / CLI session states, advanced by cli_task() without ever blocking. */
 typedef enum
 {
@@ -80,11 +92,59 @@ static uint32_t s_cli_state_ms = 0U; /* when the current state was entered */
 static bool s_diag_scanning = false;
 #endif
 
+#if CLI_LOOP_TRACE
+/* Microseconds: cli_demo_poll() in this pass, and the slowest of each part this period
+ * (pass, owlink_poll, cli_task, cli_demo_poll, cyw43_arch_poll). */
+static uint32_t s_trace_session_us = 0U;
+static uint32_t s_trace_max[5];
+static uint32_t s_trace_passes = 0U;
+static uint32_t s_trace_period_ms = 0U;
+#endif
+
 /* Milliseconds since boot. Wraps after ~49 days: compare as (uint32_t)(now - previous). */
 static inline uint32_t millis(void)
 {
   return to_ms_since_boot(get_absolute_time());
 }
+
+#if CLI_LOOP_TRACE
+/* One pass's parts, in microseconds: a slow pass is printed at once, the period's slowest at
+ * its end. */
+static void loop_trace(uint32_t wifi_us, uint32_t task_us, uint32_t arch_us)
+{
+  const uint32_t part[5] = {wifi_us + task_us + arch_us, wifi_us, task_us, s_trace_session_us,
+                            arch_us};
+  uint32_t i;
+
+  if (part[0] >= CLI_LOOP_TRACE_SLOW_US)
+  {
+    printf("TRACE slow pass %lu us: owlink_poll %lu, cli_task %lu (cli_demo_poll %lu), "
+           "cyw43_arch_poll %lu\n",
+           (unsigned long)part[0], (unsigned long)part[1], (unsigned long)part[2],
+           (unsigned long)part[3], (unsigned long)part[4]);
+  }
+  for (i = 0U; i < 5U; i++)
+  {
+    if (part[i] > s_trace_max[i])
+    {
+      s_trace_max[i] = part[i];
+    }
+  }
+  s_trace_passes++;
+  s_trace_session_us = 0U;
+  if ((uint32_t)(millis() - s_trace_period_ms) >= CLI_LOOP_TRACE_PERIOD_MS)
+  {
+    printf("TRACE %lu passes, slowest us: pass %lu, owlink_poll %lu, cli_task %lu, "
+           "cli_demo_poll %lu, cyw43_arch_poll %lu\n",
+           (unsigned long)s_trace_passes, (unsigned long)s_trace_max[0],
+           (unsigned long)s_trace_max[1], (unsigned long)s_trace_max[2],
+           (unsigned long)s_trace_max[3], (unsigned long)s_trace_max[4]);
+    (void)memset(s_trace_max, 0, sizeof(s_trace_max));
+    s_trace_passes = 0U;
+    s_trace_period_ms = millis();
+  }
+}
+#endif
 
 /*---------------------------------------------------------------------------------------
  * WiFi
@@ -259,7 +319,13 @@ static void cli_task(void)
     break;
 
   case CLI_TASK_SESSION:
+#if CLI_LOOP_TRACE
+    s_trace_session_us = time_us_32(); /* the start, then the duration */
+#endif
     cli_demo_poll();
+#if CLI_LOOP_TRACE
+    s_trace_session_us = time_us_32() - s_trace_session_us;
+#endif
     if ((cli_demo_is_running() != 0U) && (wifi_radio_restarts() != s_session_restarts))
     {
       /* A radio restart since the session began: its connection is gone (the restart
@@ -351,12 +417,26 @@ int main(void)
       /* Superloop: no task blocks or sleeps (owlink_poll() limits its own rate). */
       while (1)
       {
+#if CLI_LOOP_TRACE
+        uint32_t t0 = time_us_32();
+        uint32_t t1;
+        uint32_t t2;
+#endif
         (void)owlink_poll(&s_wifi);
 #if CLI_WIFI_DIAG
         wifi_diag_scan_poll();
 #endif
+#if CLI_LOOP_TRACE
+        t1 = time_us_32();
+#endif
         cli_task();
+#if CLI_LOOP_TRACE
+        t2 = time_us_32();
+#endif
         cyw43_arch_poll(); /* no-op with threadsafe_background; required with the poll arch */
+#if CLI_LOOP_TRACE
+        loop_trace(t1 - t0, t2 - t1, time_us_32() - t2);
+#endif
       }
     }
   }

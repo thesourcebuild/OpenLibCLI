@@ -44,11 +44,107 @@
 #define CLI_WIFI_TASK_PRIORITY 5
 #endif
 
+/* Set to 1 to time the session loop and owlink_poll(): a pass of CLI_LOOP_TRACE_SLOW_US or
+ * more (its 10 ms wait included), or a poll that long, prints its parts at once, and every
+ * CLI_LOOP_TRACE_PERIOD_MS the slowest time of each part is printed. */
+#ifndef CLI_LOOP_TRACE
+#define CLI_LOOP_TRACE 0
+#endif
+#ifndef CLI_LOOP_TRACE_SLOW_US
+#define CLI_LOOP_TRACE_SLOW_US 20000U
+#endif
+#ifndef CLI_LOOP_TRACE_PERIOD_MS
+#define CLI_LOOP_TRACE_PERIOD_MS 5000U
+#endif
+
+#if CLI_LOOP_TRACE
+#include "esp_timer.h"
+#endif
+
 /* The WiFi connection, owned by the manager: joins, backoff, recovery and radio restarts. */
 static owlink_t s_wifi;
 
+#if CLI_LOOP_TRACE
+/* Microseconds, the slowest this period: owlink_poll() (the manager's task; under the lock,
+ * as both tasks use it), and the session loop's pass, cli_demo_poll(), checks and wait. */
+static portMUX_TYPE s_trace_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_trace_wifi_max = 0U;
+static uint32_t s_trace_max[4];
+static uint32_t s_trace_passes = 0U;
+static uint32_t s_trace_period_ms = 0U;
+#endif
+
 static void telnet_serve(void);
 static void refuse_waiting_clients(otelnet_socket_conn_t *listener);
+
+#if CLI_LOOP_TRACE
+/* Microseconds since boot (wraps after about 71 minutes: compare differences). */
+static uint32_t trace_us(void)
+{
+  return (uint32_t)esp_timer_get_time();
+}
+
+/* The manager's task: one owlink_poll(), in microseconds. */
+static void trace_wifi_poll(uint32_t us)
+{
+  taskENTER_CRITICAL(&s_trace_lock);
+  if (us > s_trace_wifi_max)
+  {
+    s_trace_wifi_max = us;
+  }
+  taskEXIT_CRITICAL(&s_trace_lock);
+  if (us >= CLI_LOOP_TRACE_SLOW_US)
+  {
+    printf("TRACE slow owlink_poll %lu us\r\n", (unsigned long)us);
+  }
+}
+
+/* app_main's task: the period's slowest times, once the period has passed. */
+static void trace_report(void)
+{
+  uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+  uint32_t wifi_max;
+
+  if ((uint32_t)(now_ms - s_trace_period_ms) >= CLI_LOOP_TRACE_PERIOD_MS)
+  {
+    taskENTER_CRITICAL(&s_trace_lock);
+    wifi_max = s_trace_wifi_max;
+    s_trace_wifi_max = 0U;
+    taskEXIT_CRITICAL(&s_trace_lock);
+    printf("TRACE %lu passes, slowest us: owlink_poll %lu, pass %lu, cli_demo_poll %lu, "
+           "checks %lu, wait %lu\r\n",
+           (unsigned long)s_trace_passes, (unsigned long)wifi_max,
+           (unsigned long)s_trace_max[0], (unsigned long)s_trace_max[1],
+           (unsigned long)s_trace_max[2], (unsigned long)s_trace_max[3]);
+    (void)memset(s_trace_max, 0, sizeof(s_trace_max));
+    s_trace_passes = 0U;
+    s_trace_period_ms = now_ms;
+  }
+}
+
+/* app_main's task: one session-loop pass's parts, in microseconds. */
+static void trace_pass(uint32_t session_us, uint32_t checks_us, uint32_t wait_us)
+{
+  const uint32_t part[4] = {session_us + checks_us + wait_us, session_us, checks_us, wait_us};
+  uint32_t i;
+
+  if (part[0] >= CLI_LOOP_TRACE_SLOW_US)
+  {
+    printf("TRACE slow pass %lu us: cli_demo_poll %lu, checks %lu, wait %lu\r\n",
+           (unsigned long)part[0], (unsigned long)part[1], (unsigned long)part[2],
+           (unsigned long)part[3]);
+  }
+  for (i = 0U; i < 4U; i++)
+  {
+    if (part[i] > s_trace_max[i])
+    {
+      s_trace_max[i] = part[i];
+    }
+  }
+  s_trace_passes++;
+  trace_report();
+}
+#endif
 
 /* The manager's radio-restart count. */
 static uint32_t wifi_radio_restarts(void)
@@ -109,7 +205,13 @@ static void wifi_task(void *arg)
   (void)arg;
   for (;;)
   {
+#if CLI_LOOP_TRACE
+    uint32_t start = trace_us();
+#endif
     ticks = pdMS_TO_TICKS(owlink_poll(&s_wifi));
+#if CLI_LOOP_TRACE
+    trace_wifi_poll(trace_us() - start);
+#endif
     vTaskDelay((ticks == 0U) ? 1U : ticks);
   }
 }
@@ -200,7 +302,15 @@ static void telnet_serve(void)
       session_restarts = wifi_radio_restarts();
       while (cli_demo_is_running() != 0U)
       {
+#if CLI_LOOP_TRACE
+        uint32_t t0 = trace_us();
+        uint32_t t1;
+        uint32_t t2;
+#endif
         cli_demo_poll();
+#if CLI_LOOP_TRACE
+        t1 = trace_us();
+#endif
         if ((cli_demo_is_running() != 0U) && (wifi_radio_restarts() != session_restarts))
         {
           /* A radio restart since the session began: its connection is gone (a disconnect
@@ -214,9 +324,18 @@ static void telnet_serve(void)
         {
           refuse_waiting_clients(&listener);
         }
+#if CLI_LOOP_TRACE
+        t2 = trace_us();
+#endif
         vTaskDelay(pdMS_TO_TICKS(10));
+#if CLI_LOOP_TRACE
+        trace_pass(t1 - t0, t2 - t1, trace_us() - t2);
+#endif
       }
     }
+#if CLI_LOOP_TRACE
+    trace_report(); /* also between sessions: an accept waits at most 1 s */
+#endif
   }
 }
 

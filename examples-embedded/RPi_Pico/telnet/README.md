@@ -80,6 +80,11 @@ Set `CLI_WIFI_DIAG=1` (`target_compile_definitions(openlibcli_telnet PRIVATE CLI
 also log every WiFi event while not joined, and the access point's channel, signal and
 security once joined.
 
+Set `CLI_LOOP_TRACE=1` the same way to time the main loop on the USB serial port: every 5 s
+the slowest time of each part (`owlink_poll()`, `cli_task()` with `cli_demo_poll()`,
+`cyw43_arch_poll()`), and at once any pass of 20 ms or more with its parts
+(`CLI_LOOP_TRACE_PERIOD_MS`, `CLI_LOOP_TRACE_SLOW_US`).
+
 ## Notes
 
 The project uses the lwIP **raw TCP callback API** (not BSD sockets) because the Pico SDK's `pico_lwip_nosys` is compiled with `NO_SYS=1`, which is incompatible with the socket/sequential API. OpenTelnet's Pico W port does the network side: its `tcp_recv` callback only queues the received data, OpenTelnet decodes the Telnet commands as the CLI reads (it negotiates ECHO, SGA and NAWS and refuses the other options, LINEMODE among them), and the receive window reopens as the data is taken. The server serves one client at a time: a client that connects while a session runs waits up to 2 s while the session's client is probed with a Telnet NOP. A client that has dropped the connection answers with a reset, its session ends and the waiting client takes over; otherwise the waiting client is turned away. `exit` / `quit` and 60 s of inactivity restart the login on the same connection.

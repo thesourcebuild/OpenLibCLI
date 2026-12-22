@@ -70,6 +70,12 @@ events, for example `WIFI FAILED reason=AUTH_FAILED code=202 retry_ms=1430`:
 strength and channel, the last failure with a hint, the join counters, disconnects and
 radio restarts, and the time to the next retry. The password is never printed.
 
+Add `CLI_LOOP_TRACE=1` to `target_compile_definitions` in `main/CMakeLists.txt` to time the
+session loop and the manager on the serial monitor: every 5 s the slowest time of each part
+(`owlink_poll()` in the manager's task; the pass, `cli_demo_poll()`, the checks and the 10 ms
+wait in the session loop), and at once any pass or poll of 20 ms or more
+(`CLI_LOOP_TRACE_PERIOD_MS`, `CLI_LOOP_TRACE_SLOW_US`).
+
 ## Notes
 
 The CLI runs in the main task. `sdkconfig.defaults` sets its stack to 6144 bytes (the ESP-IDF default, 3584, is too small for a command that prints with this demo's buffers). The defaults apply when `sdkconfig` is created: after updating from an older version, delete `sdkconfig`, or set "Main task stack size" in `menuconfig`.
